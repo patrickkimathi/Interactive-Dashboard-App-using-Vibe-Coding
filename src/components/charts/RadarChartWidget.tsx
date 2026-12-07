@@ -24,33 +24,32 @@ export const RadarChartWidget: React.FC<RadarChartWidgetProps> = ({
   onFilterSelect,
 }) => {
   const colors = getPaletteColors(config.colorPalette);
-  const strokeColor = colors[0] || '#f43f5e';
+  const strokeColor = colors[0] || '#118DFF';
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-slate-500">
+      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
         No data points available for current filters
       </div>
     );
   }
 
-  // Radar charts work best with at least 3 vertices
   const radarData = data.slice(0, 8);
 
   return (
     <div className="w-full h-64">
       <ResponsiveContainer width="100%" height="100%">
         <RadarChart data={radarData} margin={{ top: 10, right: 25, bottom: 10, left: 25 }}>
-          <PolarGrid stroke="#334155" opacity={0.4} />
+          <PolarGrid stroke="#D2D0CE" />
           <PolarAngleAxis
             dataKey="label"
-            stroke="#94a3b8"
+            stroke="#3B3A39"
             fontSize={11}
             tickLine={false}
             cursor="pointer"
-            onClick={(entry) => entry && onFilterSelect && onFilterSelect(entry.value)}
+            onClick={(entry: any) => entry && onFilterSelect && onFilterSelect(entry.value)}
           />
-          <PolarRadiusAxis stroke="#475569" fontSize={9} />
+          <PolarRadiusAxis stroke="#8A8886" fontSize={9} />
           <Tooltip
             content={
               <CustomTooltip
@@ -64,7 +63,7 @@ export const RadarChartWidget: React.FC<RadarChartWidgetProps> = ({
             dataKey="value"
             stroke={strokeColor}
             fill={strokeColor}
-            fillOpacity={0.3}
+            fillOpacity={0.22}
             strokeWidth={2}
           />
         </RadarChart>

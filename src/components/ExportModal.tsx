@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { DataRecord, ColumnMeta, GlobalFilterState } from '../types/dashboard';
-import { downloadCSV, downloadJSON } from '../utils/dataEngine';
+import { downloadCSV, downloadExcel, downloadJSON } from '../utils/dataEngine';
 import { exportDashboardAsPDF, exportElementAsPNG } from '../utils/exportUtils';
 import {
   X,
@@ -11,7 +11,11 @@ import {
   Image,
   Printer,
   Check,
+  AlertCircle,
   Loader2,
+  Table as TableIcon,
+  FileBarChart2,
+  FolderArchive,
 } from 'lucide-react';
 
 interface ExportModalProps {
@@ -22,6 +26,9 @@ interface ExportModalProps {
   filters: GlobalFilterState;
   totalRecordsCount: number;
   dashboardElementId?: string;
+  onEnsureReportView?: () => Promise<void>;
+  onExportPBIT?: () => Promise<boolean>;
+  onExportPBIP?: () => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -33,239 +40,433 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   filters,
   totalRecordsCount,
   dashboardElementId = 'dashboard-content-area',
+  onEnsureReportView,
+  onExportPBIT,
+  onExportPBIP,
   onClose,
 }) => {
-  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
-  const [isGeneratingPNG, setIsGeneratingPNG] = useState(false);
+  const [busyAction, setBusyAction] = useState<'pdf' | 'png' | 'pbit' | 'pbip' | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const handleDownloadPDF = async () => {
-    setIsGeneratingPDF(true);
-    setSuccessMessage(null);
+  const hasRows = records.length > 0;
 
-    const success = await exportDashboardAsPDF({
-      dashboardElementId,
-      datasetName,
-      filters,
-      columns,
-      totalRecordsCount,
-      filteredRecordsCount: records.length,
-    });
-
-    setIsGeneratingPDF(false);
-    if (success) {
-      setSuccessMessage('Offline PDF Report generated successfully!');
+  const showSuccess = (msg: string, closeAfterMs?: number) => {
+    setErrorMessage(null);
+    setSuccessMessage(msg);
+    if (closeAfterMs) {
       setTimeout(() => {
         setSuccessMessage(null);
         onClose();
-      }, 1500);
+      }, closeAfterMs);
+    }
+  };
+
+  const showError = (msg: string) => {
+    setSuccessMessage(null);
+    setErrorMessage(msg);
+  };
+
+  const handleDownloadPDF = async () => {
+    setBusyAction('pdf');
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      if (onEnsureReportView) {
+        await onEnsureReportView();
+      }
+      const success = await exportDashboardAsPDF({
+        dashboardElementId,
+        datasetName,
+        filters,
+        columns,
+        totalRecordsCount,
+        filteredRecordsCount: records.length,
+      });
+
+      if (success) {
+        showSuccess('Offline PDF Report generated successfully.', 1400);
+      } else {
+        showError('Unable to generate PDF report. Please ensure the report canvas is visible.');
+      }
+    } catch {
+      showError('An unexpected error occurred while generating the PDF.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleDownloadDashboardPNG = async () => {
-    setIsGeneratingPNG(true);
+    setBusyAction('png');
+    setErrorMessage(null);
     setSuccessMessage(null);
 
-    const safeName = datasetName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-    const success = await exportElementAsPNG(dashboardElementId, `${safeName}_dashboard_overview`);
+    try {
+      if (onEnsureReportView) {
+        await onEnsureReportView();
+      }
+      const success = await exportElementAsPNG(
+        dashboardElementId,
+        `${datasetName}_report_page`
+      );
 
-    setIsGeneratingPNG(false);
-    if (success) {
-      setSuccessMessage('Full Dashboard PNG exported successfully!');
-      setTimeout(() => {
-        setSuccessMessage(null);
-        onClose();
-      }, 1500);
+      if (success) {
+        showSuccess('Report Canvas PNG exported successfully.', 1400);
+      } else {
+        showError('Unable to capture PNG snapshot. Please try again from Report view.');
+      }
+    } catch {
+      showError('An unexpected error occurred while capturing the PNG snapshot.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDownloadExcel = () => {
+    if (!hasRows) {
+      showError('No filtered rows available to export to Excel.');
+      return;
+    }
+    const ok = downloadExcel(records, `${datasetName}_export.xlsx`, 'Report Data');
+    if (ok) {
+      showSuccess(`Excel workbook exported (${records.length} rows).`, 1200);
+    } else {
+      showError('Could not generate Excel workbook.');
     }
   };
 
   const handleDownloadCSV = () => {
-    downloadCSV(records, `${datasetName.toLowerCase().replace(/\s+/g, '_')}_export.csv`);
-    setSuccessMessage('CSV data exported successfully!');
-    setTimeout(() => {
-      setSuccessMessage(null);
-      onClose();
-    }, 1200);
+    if (!hasRows) {
+      showError('No filtered rows available to export to CSV.');
+      return;
+    }
+    const ok = downloadCSV(records, `${datasetName}_export.csv`);
+    if (ok) {
+      showSuccess(`CSV spreadsheet exported (${records.length} rows).`, 1200);
+    } else {
+      showError('Could not generate CSV file.');
+    }
   };
 
   const handleDownloadJSON = () => {
-    downloadJSON(records, `${datasetName.toLowerCase().replace(/\s+/g, '_')}_export.json`);
-    setSuccessMessage('JSON data exported successfully!');
-    setTimeout(() => {
-      setSuccessMessage(null);
-      onClose();
-    }, 1200);
+    if (!hasRows) {
+      showError('No filtered rows available to export to JSON.');
+      return;
+    }
+    const ok = downloadJSON(records, `${datasetName}_export.json`);
+    if (ok) {
+      showSuccess(`JSON document exported (${records.length} rows).`, 1200);
+    } else {
+      showError('Could not generate JSON file.');
+    }
   };
 
-  const handleBrowserPrint = () => {
+  const handleDownloadPBIT = async () => {
+    if (!onExportPBIT) return;
+    setBusyAction('pbit');
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const ok = await onExportPBIT();
+      if (ok) {
+        showSuccess('Power BI Template (.pbit) downloaded — double-click to open in Power BI Desktop.', 1800);
+      } else {
+        showError('Could not generate Power BI Template (.pbit).');
+      }
+    } catch {
+      showError('Unexpected error generating Power BI Template.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDownloadPBIP = async () => {
+    if (!onExportPBIP) return;
+    setBusyAction('pbip');
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const ok = await onExportPBIP();
+      if (ok) {
+        showSuccess('Power BI Project (.pbip.zip) downloaded — extract & open the .pbip file in Power BI Desktop.', 1800);
+      } else {
+        showError('Could not generate Power BI Project (.pbip.zip).');
+      }
+    } catch {
+      showError('Unexpected error generating Power BI Project.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleBrowserPrint = async () => {
+    if (onEnsureReportView) {
+      await onEnsureReportView();
+    }
     onClose();
     setTimeout(() => {
       window.print();
-    }, 300);
+    }, 260);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/85 backdrop-blur-xs" onClick={onClose} />
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 no-export" data-no-export="true">
+      <div className="fixed inset-0 bg-black/45 backdrop-blur-[1px]" onClick={onClose} />
 
-      {/* Modal Dialog */}
-      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-6 z-10 space-y-4">
+      <div className="relative w-full max-w-lg bg-white border border-[#D2D0CE] rounded-md shadow-2xl p-5 z-10 space-y-4 text-[#252423] max-h-[90vh] overflow-y-auto">
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="flex items-center justify-between pb-3 border-b border-[#E1DFDD]">
           <div>
-            <h3 className="text-base font-semibold text-white">
-              Export Dashboard & Visual Charts
+            <h3 className="text-sm font-semibold text-[#252423]">
+              Export Report & Underlying Data
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Generate offline reports in PDF, PNG image, or CSV spreadsheet formats
+            <p className="text-[11px] text-[#605E5C] mt-0.5">
+              Save offline executive PDF reports, high-DPI PNG images, or filtered data tables
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-white transition-colors"
+            className="p-1 rounded-sm text-[#605E5C] hover:text-[#252423] hover:bg-[#F3F2F1]"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Success Alert */}
         {successMessage && (
-          <div className="flex items-center gap-2 p-3 bg-emerald-950/60 border border-emerald-800/80 rounded-lg text-xs text-emerald-300">
-            <Check className="w-4 h-4 shrink-0 text-emerald-400" />
+          <div className="flex items-center gap-2 p-2.5 bg-[#DFF6DD]/70 border border-[#107C10]/30 rounded-sm text-xs text-[#107C10]">
+            <Check className="w-4 h-4 shrink-0" />
             <span>{successMessage}</span>
           </div>
         )}
 
-        {/* Export Options Grid */}
-        <div className="space-y-2.5 pt-1">
-          {/* 1. PDF Executive Report */}
+        {errorMessage && (
+          <div className="flex items-center gap-2 p-2.5 bg-[#FDE7E9] border border-[#A4262C]/30 rounded-sm text-xs text-[#A4262C]">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {/* Microsoft Power BI Template (.pbit) */}
+          {onExportPBIT && (
+            <button
+              type="button"
+              onClick={handleDownloadPBIT}
+              disabled={busyAction !== null}
+              className="w-full flex items-center justify-between p-3 bg-[#FFFBEB] hover:bg-white border border-[#F2C811]/70 hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-[#F2C811]/25 text-[#996B00] rounded-sm">
+                  <FileBarChart2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-[#252423] flex items-center gap-2">
+                    <span>Power BI Desktop Template (.pbit)</span>
+                    <span className="text-[10px] font-semibold text-[#996B00]">
+                      Power BI Compatible
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#605E5C]">
+                    Opens natively in Microsoft Power BI Desktop with data, Power Query M, DAX formulas & charts
+                  </div>
+                </div>
+              </div>
+              {busyAction === 'pbit' ? (
+                <Loader2 className="w-4 h-4 text-[#E05E10] animate-spin shrink-0" />
+              ) : (
+                <Download className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
+              )}
+            </button>
+          )}
+
+          {/* Microsoft Power BI Project (.pbip.zip) */}
+          {onExportPBIP && (
+            <button
+              type="button"
+              onClick={handleDownloadPBIP}
+              disabled={busyAction !== null}
+              className="w-full flex items-center justify-between p-3 bg-[#FAF9F8] hover:bg-white border border-[#E1DFDD] hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-[#EFF6FF] text-[#1D4ED8] rounded-sm">
+                  <FolderArchive className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-[#252423]">
+                    Power BI Project Bundle (.pbip.zip)
+                  </div>
+                  <div className="text-[11px] text-[#605E5C]">
+                    Official .pbip folder structure (SemanticModel + Report + CSV) for Power BI Desktop & Git
+                  </div>
+                </div>
+              </div>
+              {busyAction === 'pbip' ? (
+                <Loader2 className="w-4 h-4 text-[#E05E10] animate-spin shrink-0" />
+              ) : (
+                <Download className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
+              )}
+            </button>
+          )}
+
+          {/* Executive PDF Report */}
           <button
+            type="button"
             onClick={handleDownloadPDF}
-            disabled={isGeneratingPDF}
-            className="w-full flex items-center justify-between p-3.5 bg-slate-950 border border-slate-800 hover:border-indigo-500 rounded-lg text-left transition-colors group disabled:opacity-50"
+            disabled={busyAction !== null}
+            className="w-full flex items-center justify-between p-3 bg-[#FAF9F8] hover:bg-white border border-[#E1DFDD] hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-rose-500/10 text-rose-400 rounded-lg group-hover:bg-rose-500/20 transition-colors">
-                <FileText className="w-5 h-5" />
+              <div className="p-2 bg-[#FFF3EB] text-[#E05E10] rounded-sm">
+                <FileText className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-xs font-semibold text-white flex items-center gap-2">
-                  <span>Executive PDF Report (.pdf)</span>
-                  <span className="text-[10px] text-indigo-400 font-mono bg-indigo-950/60 px-1.5 py-0.5 rounded border border-indigo-800/40">
-                    Offline
-                  </span>
+                <div className="text-xs font-semibold text-[#252423]">
+                  Executive PDF Report (.pdf)
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  Branded executive summary with active filters, KPIs, and chart graphics
+                <div className="text-[11px] text-[#605E5C]">
+                  Offline report with active filters, KPIs, and high-res visual canvas
                 </div>
               </div>
             </div>
-            {isGeneratingPDF ? (
-              <Loader2 className="w-4 h-4 text-indigo-400 animate-spin" />
+            {busyAction === 'pdf' ? (
+              <Loader2 className="w-4 h-4 text-[#E05E10] animate-spin shrink-0" />
             ) : (
-              <Download className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+              <Download className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
             )}
           </button>
 
-          {/* 2. PNG Visual Snapshot */}
+          {/* Report Canvas Snapshot PNG */}
           <button
+            type="button"
             onClick={handleDownloadDashboardPNG}
-            disabled={isGeneratingPNG}
-            className="w-full flex items-center justify-between p-3.5 bg-slate-950 border border-slate-800 hover:border-indigo-500 rounded-lg text-left transition-colors group disabled:opacity-50"
+            disabled={busyAction !== null}
+            className="w-full flex items-center justify-between p-3 bg-[#FAF9F8] hover:bg-white border border-[#E1DFDD] hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-indigo-500/10 text-indigo-400 rounded-lg group-hover:bg-indigo-500/20 transition-colors">
-                <Image className="w-5 h-5" />
+              <div className="p-2 bg-[#EFF6FF] text-[#1D4ED8] rounded-sm">
+                <Image className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-xs font-semibold text-white">
-                  Dashboard Overview PNG (.png)
+                <div className="text-xs font-semibold text-[#252423]">
+                  Report Canvas Snapshot (.png)
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  High-resolution 2x canvas screenshot suitable for slide decks
+                <div className="text-[11px] text-[#605E5C]">
+                  2x resolution image ready for slide decks and presentations
                 </div>
               </div>
             </div>
-            {isGeneratingPNG ? (
-              <Loader2 className="w-4 h-4 text-indigo-400 animate-spin" />
+            {busyAction === 'png' ? (
+              <Loader2 className="w-4 h-4 text-[#E05E10] animate-spin shrink-0" />
             ) : (
-              <Download className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+              <Download className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
             )}
           </button>
 
-          {/* 3. CSV Dataset Export */}
+          {/* Excel Workbook (.xlsx) */}
           <button
-            onClick={handleDownloadCSV}
-            className="w-full flex items-center justify-between p-3.5 bg-slate-950 border border-slate-800 hover:border-indigo-500 rounded-lg text-left transition-colors group"
+            type="button"
+            onClick={handleDownloadExcel}
+            disabled={busyAction !== null}
+            className="w-full flex items-center justify-between p-3 bg-[#FAF9F8] hover:bg-white border border-[#E1DFDD] hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-emerald-500/10 text-emerald-400 rounded-lg group-hover:bg-emerald-500/20 transition-colors">
-                <FileSpreadsheet className="w-5 h-5" />
+              <div className="p-2 bg-[#DFF6DD] text-[#107C10] rounded-sm">
+                <TableIcon className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-xs font-semibold text-white">
-                  Filtered Records Spreadsheet (.csv)
+                <div className="text-xs font-semibold text-[#252423]">
+                  Microsoft Excel Workbook (.xlsx)
                 </div>
-                <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-                  {records.length} records · Compatible with Microsoft Excel, Sheets, R, Python
+                <div className="text-[11px] text-[#605E5C] font-mono tabular-nums">
+                  {records.length} rows · Auto-sized columns ready for Excel
                 </div>
               </div>
             </div>
-            <Download className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+            <Download className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
           </button>
 
-          {/* 4. JSON Raw Export */}
+          {/* Filtered Data Spreadsheet (.csv) */}
           <button
-            onClick={handleDownloadJSON}
-            className="w-full flex items-center justify-between p-3.5 bg-slate-950 border border-slate-800 hover:border-indigo-500 rounded-lg text-left transition-colors group"
+            type="button"
+            onClick={handleDownloadCSV}
+            disabled={busyAction !== null}
+            className="w-full flex items-center justify-between p-3 bg-[#FAF9F8] hover:bg-white border border-[#E1DFDD] hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-amber-500/10 text-amber-400 rounded-lg group-hover:bg-amber-500/20 transition-colors">
-                <FileCode className="w-5 h-5" />
+              <div className="p-2 bg-[#DFF6DD] text-[#107C10] rounded-sm">
+                <FileSpreadsheet className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-xs font-semibold text-white">
+                <div className="text-xs font-semibold text-[#252423]">
+                  Filtered Data Spreadsheet (.csv)
+                </div>
+                <div className="text-[11px] text-[#605E5C] font-mono tabular-nums">
+                  {records.length} rows · Compatible with Excel, Sheets, R, and Python
+                </div>
+              </div>
+            </div>
+            <Download className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
+          </button>
+
+          {/* Structured JSON Document (.json) */}
+          <button
+            type="button"
+            onClick={handleDownloadJSON}
+            disabled={busyAction !== null}
+            className="w-full flex items-center justify-between p-3 bg-[#FAF9F8] hover:bg-white border border-[#E1DFDD] hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-[#FFF3EB] text-[#E05E10] rounded-sm">
+                <FileCode className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-[#252423]">
                   Structured JSON Document (.json)
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  Raw document array for software integration and backend pipelines
+                <div className="text-[11px] text-[#605E5C]">
+                  Filtered records array for APIs and downstream tooling
                 </div>
               </div>
             </div>
-            <Download className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+            <Download className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
           </button>
 
-          {/* 5. Browser Print / PDF */}
+          {/* Print Report Page */}
           <button
+            type="button"
             onClick={handleBrowserPrint}
-            className="w-full flex items-center justify-between p-3.5 bg-slate-950 border border-slate-800 hover:border-indigo-500 rounded-lg text-left transition-colors group"
+            disabled={busyAction !== null}
+            className="w-full flex items-center justify-between p-3 bg-[#FAF9F8] hover:bg-white border border-[#E1DFDD] hover:border-[#E05E10] rounded-sm text-left transition-colors group disabled:opacity-60 cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-slate-800 text-slate-300 rounded-lg group-hover:bg-slate-700 transition-colors">
-                <Printer className="w-5 h-5" />
+              <div className="p-2 bg-[#EDEBE9] text-[#3B3A39] rounded-sm">
+                <Printer className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-xs font-semibold text-white">
-                  Print to PDF via Browser
+                <div className="text-xs font-semibold text-[#252423]">
+                  Print Report Page
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  Opens browser system print dialog formatted for Letter / A4 paper
+                <div className="text-[11px] text-[#605E5C]">
+                  Opens system print dialog formatted for Letter / A4
                 </div>
               </div>
             </div>
-            <Printer className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+            <Printer className="w-4 h-4 text-[#605E5C] group-hover:text-[#E05E10] shrink-0" />
           </button>
         </div>
 
-        {/* Footer info */}
-        <div className="pt-2 flex items-center justify-between border-t border-slate-800 text-[11px] text-slate-500">
-          <span>Targeting {records.length} currently active records</span>
+        <div className="pt-2 flex items-center justify-between border-t border-[#E1DFDD] text-[11px] text-[#605E5C]">
+          <span className="font-mono tabular-nums">
+            Targeting {records.length} of {totalRecordsCount} rows
+          </span>
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-medium text-slate-400 hover:text-white transition-colors"
+            className="px-3.5 py-1.5 text-xs font-medium text-[#252423] bg-[#F3F2F1] hover:bg-[#E1DFDD] rounded-sm transition-colors"
           >
             Close
           </button>

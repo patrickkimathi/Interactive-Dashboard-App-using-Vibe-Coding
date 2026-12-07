@@ -18,11 +18,11 @@ export const TableWidget: React.FC<TableWidgetProps> = ({
   const [sortAsc, setSortAsc] = useState<boolean>(false);
 
   const colors = getPaletteColors(config.colorPalette);
-  const barColor = colors[0] || '#6366f1';
+  const barColor = colors[0] || '#118DFF';
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-slate-500">
+      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
         No records match the current filter criteria
       </div>
     );
@@ -52,46 +52,43 @@ export const TableWidget: React.FC<TableWidgetProps> = ({
     <div className="w-full overflow-x-auto">
       <table className="w-full text-left text-xs border-collapse">
         <thead>
-          <tr className="border-b border-slate-800 text-slate-400 font-medium">
+          <tr className="border-b-2 border-[#118DFF]/60 text-[#3B3A39] font-semibold bg-[#FAF9F8]">
             <th
-              className="py-2.5 px-3 cursor-pointer hover:text-slate-200 transition-colors"
+              className="py-2 px-3 cursor-pointer hover:text-[#0078D4] transition-colors"
               onClick={() => toggleSort('label')}
             >
               <div className="flex items-center gap-1">
                 <span>{config.dimension}</span>
-                {sortField === 'label' && (
-                  sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />
-                )}
+                {sortField === 'label' &&
+                  (sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
               </div>
             </th>
             <th
-              className="py-2.5 px-3 text-right cursor-pointer hover:text-slate-200 transition-colors"
+              className="py-2 px-3 text-right cursor-pointer hover:text-[#0078D4] transition-colors"
               onClick={() => toggleSort('count')}
             >
               <div className="flex items-center justify-end gap-1">
                 <span>Records</span>
-                {sortField === 'count' && (
-                  sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />
-                )}
+                {sortField === 'count' &&
+                  (sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
               </div>
             </th>
             <th
-              className="py-2.5 px-3 text-right cursor-pointer hover:text-slate-200 transition-colors"
+              className="py-2 px-3 text-right cursor-pointer hover:text-[#0078D4] transition-colors"
               onClick={() => toggleSort('value')}
             >
               <div className="flex items-center justify-end gap-1">
                 <span>
                   {config.aggregation.toUpperCase()} of {config.metric}
                 </span>
-                {sortField === 'value' && (
-                  sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />
-                )}
+                {sortField === 'value' &&
+                  (sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
               </div>
             </th>
-            <th className="py-2.5 px-3 text-right w-44">Share of Total</th>
+            <th className="py-2 px-3 text-right w-44">Share of Total</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-800/60 font-mono tabular-nums text-slate-300">
+        <tbody className="divide-y divide-[#EDEBE9] font-mono tabular-nums text-[#3B3A39]">
           {sortedData.map((row, idx) => {
             const pct = grandTotal > 0 ? ((row.value / grandTotal) * 100).toFixed(1) : '0';
             const barWidth = Math.max(3, Math.round((row.value / maxVal) * 100));
@@ -100,19 +97,19 @@ export const TableWidget: React.FC<TableWidgetProps> = ({
               <tr
                 key={idx}
                 onClick={() => onFilterSelect && onFilterSelect(row.label)}
-                className="hover:bg-slate-800/40 cursor-pointer transition-colors group"
+                className="hover:bg-[#F3F2F1] cursor-pointer transition-colors group"
               >
-                <td className="py-2.5 px-3 font-sans font-medium text-slate-200 group-hover:text-indigo-300 transition-colors">
+                <td className="py-2 px-3 font-sans font-medium text-[#252423] group-hover:text-[#0078D4] transition-colors">
                   {row.label}
                 </td>
-                <td className="py-2.5 px-3 text-right text-slate-400">{row.count}</td>
-                <td className="py-2.5 px-3 text-right font-semibold text-slate-100">
+                <td className="py-2 px-3 text-right text-[#605E5C]">{row.count}</td>
+                <td className="py-2 px-3 text-right font-semibold text-[#252423]">
                   {formatMetric(row.value, { prefix: config.prefix, suffix: config.suffix })}
                 </td>
-                <td className="py-2.5 px-3">
+                <td className="py-2 px-3">
                   <div className="flex items-center gap-2 justify-end">
-                    <span className="w-10 text-right text-slate-400 text-[11px]">{pct}%</span>
-                    <div className="w-24 h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <span className="w-10 text-right text-[#605E5C] text-[11px]">{pct}%</span>
+                    <div className="w-24 h-2 bg-[#EDEBE9] rounded-full overflow-hidden">
                       <div
                         className="h-full rounded-full transition-all duration-300"
                         style={{ width: `${barWidth}%`, backgroundColor: barColor }}
@@ -125,15 +122,15 @@ export const TableWidget: React.FC<TableWidgetProps> = ({
           })}
         </tbody>
         <tfoot>
-          <tr className="border-t border-slate-700/80 font-mono tabular-nums font-semibold text-slate-200">
-            <td className="py-3 px-3 font-sans">Summary Total ({data.length} categories)</td>
-            <td className="py-3 px-3 text-right">
+          <tr className="border-t-2 border-[#D2D0CE] bg-[#FAF9F8] font-mono tabular-nums font-semibold text-[#252423]">
+            <td className="py-2.5 px-3 font-sans">Total ({data.length} categories)</td>
+            <td className="py-2.5 px-3 text-right">
               {data.reduce((sum, d) => sum + d.count, 0)}
             </td>
-            <td className="py-3 px-3 text-right text-indigo-400">
+            <td className="py-2.5 px-3 text-right text-[#0078D4]">
               {formatMetric(grandTotal, { prefix: config.prefix, suffix: config.suffix })}
             </td>
-            <td className="py-3 px-3 text-right text-slate-400">100.0%</td>
+            <td className="py-2.5 px-3 text-right text-[#605E5C]">100.0%</td>
           </tr>
         </tfoot>
       </table>

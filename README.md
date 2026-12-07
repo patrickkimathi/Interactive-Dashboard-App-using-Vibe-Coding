@@ -1,12 +1,12 @@
-# Vantage Data Studio
+# Mavennet Data Studio
 
-An interactive multi-dimensional analytics dashboard with real-time filtering, customizable chart widgets, in-browser spreadsheet data management, and offline reporting (PDF, PNG, CSV).
+An interactive multi-dimensional analytics studio with a desktop ribbon workspace, real-time filtering, customizable chart visuals, calculated formula columns, and offline reporting (PDF, PNG, CSV, JSON).
 
 ---
 
 ## Overview
 
-**Vantage Data Studio** allows teams and individuals to explore, visualize, and report on structured data without complex server configurations. Users can paste raw CSV or JSON data, upload spreadsheet files, or explore pre-loaded industry benchmarks. Every chart, KPI card, and summary table reacts instantaneously to global filters, search queries, and interactive chart selections.
+**Mavennet Data Studio** allows teams and individuals to explore, visualize, and report on structured data without complex server configurations. Start from a clean workspace to import Excel workbooks (`.xlsx`/`.xls`), paste raw CSV/TSV/JSON data, or enter data into a live table. Every chart, KPI card, and summary table reacts instantaneously to global filters, numeric thresholds, search queries, and interactive chart selections.
 
 ---
 
@@ -80,7 +80,7 @@ An interactive multi-dimensional analytics dashboard with real-time filtering, c
 
 1. Clone or open the project directory:
    ```bash
-   cd vantage-data-studio
+   cd mavennet-data-studio
    ```
 
 2. Install dependencies:

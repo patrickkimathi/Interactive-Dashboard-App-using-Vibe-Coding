@@ -23,8 +23,8 @@ export const CustomTooltip: React.FC<CustomTooltipProps> = ({
   if (!active || !payload || payload.length === 0) return null;
 
   return (
-    <div className="bg-slate-900/95 border border-slate-700/80 rounded-lg p-3 shadow-xl backdrop-blur-md text-xs">
-      <div className="font-semibold text-slate-200 mb-1 border-b border-slate-800 pb-1">
+    <div className="bg-[#252423] text-white border border-[#3B3A39] rounded-md px-3 py-2 shadow-lg text-xs">
+      <div className="font-semibold text-white mb-1 border-b border-white/15 pb-1">
         {label || payload[0]?.payload?.label || 'Item'}
       </div>
       <div className="space-y-1">
@@ -39,14 +39,14 @@ export const CustomTooltip: React.FC<CustomTooltipProps> = ({
 
           return (
             <div key={index} className="flex items-center justify-between gap-4">
-              <span className="flex items-center gap-1.5 text-slate-400">
+              <span className="flex items-center gap-1.5 text-neutral-300">
                 <span
                   className="w-2 h-2 rounded-xs inline-block"
-                  style={{ backgroundColor: entry.color || entry.fill || '#6366f1' }}
+                  style={{ backgroundColor: entry.color || entry.fill || '#118DFF' }}
                 />
                 {entry.name || 'Value'}:
               </span>
-              <span className="font-mono tabular-nums text-slate-100 font-medium">
+              <span className="font-mono tabular-nums text-white font-semibold">
                 {formattedVal}
               </span>
             </div>

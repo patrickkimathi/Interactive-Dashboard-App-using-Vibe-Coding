@@ -21,7 +21,7 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-slate-500">
+      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
         No data points available for current filters
       </div>
     );
@@ -31,7 +31,6 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
 
   return (
     <div className="flex flex-col sm:flex-row items-center justify-between gap-4 h-64">
-      {/* Chart Canvas */}
       <div className="relative w-full sm:w-1/2 h-56 flex items-center justify-center">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
@@ -48,20 +47,24 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
               cx="50%"
               cy="50%"
               innerRadius={isDonut ? 52 : 0}
-              outerRadius={75}
-              paddingAngle={isDonut ? 3 : 1}
+              outerRadius={76}
+              paddingAngle={isDonut ? 2 : 1}
               dataKey="value"
               cursor="pointer"
               onMouseEnter={(_, index) => setActiveIndex(index)}
-              onClick={(entry: any) => onFilterSelect && onFilterSelect(entry?.label || entry?.name || entry?.payload?.label || '')}
+              onMouseLeave={() => setActiveIndex(null)}
+              onClick={(entry: any) =>
+                onFilterSelect &&
+                onFilterSelect(entry?.label || entry?.name || entry?.payload?.label || '')
+              }
             >
               {data.map((_, index) => (
                 <Cell
                   key={`cell-${index}`}
                   fill={colors[index % colors.length]}
-                  stroke="#0b0f19"
+                  stroke="#ffffff"
                   strokeWidth={2}
-                  opacity={activeIndex === null || activeIndex === index ? 1 : 0.4}
+                  opacity={activeIndex === null || activeIndex === index ? 1 : 0.45}
                   className="transition-all duration-200"
                 />
               ))}
@@ -71,18 +74,15 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
 
         {isDonut && (
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-medium">
-              Total
-            </span>
-            <span className="text-sm font-semibold font-mono tabular-nums text-slate-100">
+            <span className="text-[10px] text-[#605E5C] font-medium">Total</span>
+            <span className="text-sm font-bold font-mono tabular-nums text-[#252423]">
               {formatMetric(total, { compact: true, prefix: config.prefix })}
             </span>
           </div>
         )}
       </div>
 
-      {/* Structured Clean Legend (no candy badges) */}
-      <div className="w-full sm:w-1/2 max-h-56 overflow-y-auto space-y-1.5 pr-2">
+      <div className="w-full sm:w-1/2 max-h-56 overflow-y-auto space-y-1 pr-1">
         {data.map((item, idx) => {
           const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : '0';
           const isHovered = activeIndex === idx;
@@ -93,8 +93,8 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
               onClick={() => onFilterSelect && onFilterSelect(item.label)}
               onMouseEnter={() => setActiveIndex(idx)}
               onMouseLeave={() => setActiveIndex(null)}
-              className={`w-full flex items-center justify-between text-left px-2 py-1.5 rounded-md transition-colors text-xs ${
-                isHovered ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/50 text-slate-300'
+              className={`w-full flex items-center justify-between text-left px-2 py-1.5 rounded transition-colors text-xs ${
+                isHovered ? 'bg-[#F3F2F1] text-[#252423]' : 'hover:bg-[#FAF9F8] text-[#3B3A39]'
               }`}
             >
               <div className="flex items-center gap-2 truncate pr-2">
@@ -104,11 +104,11 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
                 />
                 <span className="truncate">{item.label}</span>
               </div>
-              <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums text-slate-400">
-                <span className="text-slate-200 font-medium">
+              <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
+                <span className="text-[#252423] font-medium">
                   {formatMetric(item.value, { compact: true, prefix: config.prefix })}
                 </span>
-                <span className="text-slate-500 w-10 text-right">{pct}%</span>
+                <span className="text-[#605E5C] w-10 text-right">{pct}%</span>
               </div>
             </button>
           );

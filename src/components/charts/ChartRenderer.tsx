@@ -1,5 +1,5 @@
 import React from 'react';
-import { WidgetConfig, DataRecord, ColumnMeta } from '../../types/dashboard';
+import { WidgetConfig, DataRecord, ColumnMeta, Measure } from '../../types/dashboard';
 import { aggregateWidgetData } from '../../utils/dataEngine';
 import { BarChartWidget } from './BarChartWidget';
 import { LineAreaChartWidget } from './LineAreaChartWidget';
@@ -15,22 +15,34 @@ interface ChartRendererProps {
   records: DataRecord[];
   config: WidgetConfig;
   columns: ColumnMeta[];
+  measures?: Measure[];
   onFilterSelect?: (dimension: string, value: string) => void;
 }
 
 export const ChartRenderer: React.FC<ChartRendererProps> = ({
   records,
   config,
+  columns,
+  measures = [],
   onFilterSelect,
 }) => {
   const handleDimensionFilter = (val: string) => {
-    if (onFilterSelect && config.dimension) {
+    if (onFilterSelect && config.dimension && config.dimension !== '__raw__') {
+      // Do not apply raw categorical filter if date is bucketed (e.g. "Jan 2026" won't equal raw "2026-01-14")
+      if (config.dateGranularity && config.dateGranularity !== 'raw') return;
       onFilterSelect(config.dimension, val);
     }
   };
 
   if (config.chartType === 'kpi') {
-    return <KpiWidget records={records} config={config} />;
+    return (
+      <KpiWidget
+        records={records}
+        config={config}
+        measures={measures}
+        columns={columns}
+      />
+    );
   }
 
   if (config.chartType === 'heatmap') {
@@ -38,21 +50,24 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
       <HeatmapWidget
         records={records}
         config={config}
+        measures={measures}
+        columns={columns}
         onFilterSelect={handleDimensionFilter}
       />
     );
   }
 
-  // For charts that require aggregated groups
-  const aggregatedData = aggregateWidgetData(records, config);
+  const aggregatedData = aggregateWidgetData(records, config, measures, columns);
 
   switch (config.chartType) {
     case 'bar':
+    case 'stacked_bar':
     case 'horizontal_bar':
       return (
         <BarChartWidget
           data={aggregatedData}
           config={config}
+          columns={columns}
           onFilterSelect={handleDimensionFilter}
         />
       );
@@ -63,6 +78,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
         <LineAreaChartWidget
           data={aggregatedData}
           config={config}
+          columns={columns}
           onFilterSelect={handleDimensionFilter}
         />
       );
@@ -90,6 +106,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
         <ScatterChartWidget
           data={aggregatedData}
           config={config}
+          columns={columns}
           onFilterSelect={handleDimensionFilter}
         />
       );
@@ -117,6 +134,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
         <BarChartWidget
           data={aggregatedData}
           config={config}
+          columns={columns}
           onFilterSelect={handleDimensionFilter}
         />
       );

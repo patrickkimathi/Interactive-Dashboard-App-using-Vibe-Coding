@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import {
   ColumnMeta,
   ColumnType,
@@ -6,15 +7,40 @@ import {
   WidgetConfig,
   AggregatedDataPoint,
   AggregationType,
+  DataCleaningOptions,
+  DateGranularity,
+  Measure,
 } from '../types/dashboard';
+import {
+  evaluateMeasure,
+  findMeasureByKey,
+} from './measureEngine';
+
+/**
+ * Parses a numeric value cleanly from strings like "$1,250.50" or "12.5%".
+ */
+export function parseNumericCell(raw: unknown): number | null {
+  if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+  if (raw === null || raw === undefined) return null;
+  const str = String(raw).trim();
+  if (str === '') return null;
+  // Avoid mistaking ISO dates like 2026-01-14 for numbers
+  if (/^\d{4}[-/]\d{1,2}([-/]\d{1,2})?/.test(str)) return null;
+  const cleaned = str.replace(/[$,€£%\s,]/g, '').trim();
+  if (cleaned === '' || cleaned === '-' || cleaned === '.') return null;
+  const num = Number(cleaned);
+  return isFinite(num) ? num : null;
+}
 
 /**
  * Automatically inspects records and infers column types, ranges, and formatting hints.
  */
-export function inferColumns(records: DataRecord[]): ColumnMeta[] {
+export function inferColumns(records: DataRecord[], existingOverrides?: ColumnMeta[]): ColumnMeta[] {
   if (!records || records.length === 0) return [];
 
-  // Gather all unique keys across all records
+  const overrideMap = new Map<string, ColumnMeta>();
+  existingOverrides?.forEach((col) => overrideMap.set(col.key, col));
+
   const keySet = new Set<string>();
   records.forEach((row) => {
     Object.keys(row).forEach((k) => keySet.add(k));
@@ -26,13 +52,15 @@ export function inferColumns(records: DataRecord[]): ColumnMeta[] {
     let numberCount = 0;
     let dateCount = 0;
     let booleanCount = 0;
+    let currencySignCount = 0;
+    let percentSignCount = 0;
     let validSampleCount = 0;
 
     let min = Infinity;
     let max = -Infinity;
     const uniqueValuesSet = new Set<string>();
 
-    const sampleSize = Math.min(records.length, 200);
+    const sampleSize = Math.min(records.length, 500);
 
     for (let i = 0; i < sampleSize; i++) {
       const val = records[i][key];
@@ -40,6 +68,9 @@ export function inferColumns(records: DataRecord[]): ColumnMeta[] {
 
       validSampleCount++;
       const strVal = String(val).trim();
+
+      if (/^[$€£]/.test(strVal)) currencySignCount++;
+      if (/%$/.test(strVal)) percentSignCount++;
 
       // Check Boolean
       if (
@@ -50,34 +81,35 @@ export function inferColumns(records: DataRecord[]): ColumnMeta[] {
         booleanCount++;
       }
 
-      // Check Number (strip currency or % signs if present for inspection)
-      const cleanedNumStr = strVal.replace(/[$,€£%]/g, '').trim();
-      const numVal = Number(cleanedNumStr);
-      if (!isNaN(numVal) && cleanedNumStr !== '') {
+      // Check Number
+      const numVal = parseNumericCell(val);
+      if (numVal !== null) {
         numberCount++;
         if (numVal < min) min = numVal;
         if (numVal > max) max = numVal;
-      }
-
-      // Check Date
-      if (isNaN(numVal)) {
+      } else {
+        // Check Date
         const parsedDate = Date.parse(strVal);
         if (
           !isNaN(parsedDate) &&
-          (strVal.includes('-') || strVal.includes('/') || strVal.includes('20')) &&
+          (strVal.includes('-') || strVal.includes('/') || /\b20\d{2}\b|\b19\d{2}\b/.test(strVal)) &&
           strVal.length >= 6
         ) {
           dateCount++;
         }
       }
 
-      if (uniqueValuesSet.size < 50) {
+      if (uniqueValuesSet.size < 60) {
         uniqueValuesSet.add(strVal);
       }
     }
 
+    const existing = overrideMap.get(key);
+
     let type: ColumnType = 'string';
-    if (validSampleCount > 0) {
+    if (existing) {
+      type = existing.type;
+    } else if (validSampleCount > 0) {
       if (numberCount / validSampleCount > 0.8) {
         type = 'number';
       } else if (dateCount / validSampleCount > 0.7) {
@@ -87,10 +119,24 @@ export function inferColumns(records: DataRecord[]): ColumnMeta[] {
       }
     }
 
+    // Recompute numeric min/max across all records if type is number
+    if (type === 'number') {
+      min = Infinity;
+      max = -Infinity;
+      for (let i = 0; i < records.length; i++) {
+        const n = parseNumericCell(records[i][key]);
+        if (n !== null) {
+          if (n < min) min = n;
+          if (n > max) max = n;
+        }
+      }
+    }
+
     const lowerKey = key.toLowerCase();
-    const isCurrency =
+    const inferredCurrency =
       type === 'number' &&
-      (lowerKey.includes('price') ||
+      (currencySignCount > 0 ||
+        lowerKey.includes('price') ||
         lowerKey.includes('revenue') ||
         lowerKey.includes('cost') ||
         lowerKey.includes('sales') ||
@@ -101,34 +147,40 @@ export function inferColumns(records: DataRecord[]): ColumnMeta[] {
         lowerKey.includes('arr') ||
         lowerKey.includes('amount') ||
         lowerKey.includes('ltv') ||
-        lowerKey.includes('cac'));
+        lowerKey.includes('cac') ||
+        lowerKey.includes('cpa'));
 
-    const isPercentage =
+    const inferredPercentage =
       type === 'number' &&
-      (lowerKey.includes('pct') ||
+      (percentSignCount > 0 ||
+        lowerKey.includes('pct') ||
         lowerKey.includes('rate') ||
         lowerKey.includes('percent') ||
         lowerKey.includes('margin') ||
         lowerKey.includes('ratio') ||
         lowerKey.includes('share') ||
-        lowerKey.includes('roi') ||
-        lowerKey.includes('roas'));
+        lowerKey.includes('ctr'));
 
-    // Label formatting: "first_name" -> "First Name", "orderDate" -> "Order Date"
-    const label = key
-      .replace(/_/g, ' ')
-      .replace(/([a-z])([A-Z])/g, '$1 $2')
-      .replace(/\b\w/g, (c) => c.toUpperCase());
+    const label =
+      existing?.label ||
+      key
+        .replace(/_/g, ' ')
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
 
     columns.push({
       key,
       label,
       type,
       uniqueValues: Array.from(uniqueValuesSet),
-      min: min !== Infinity ? min : undefined,
-      max: max !== -Infinity ? max : undefined,
-      isCurrency,
-      isPercentage,
+      min: min !== Infinity ? Math.round(min * 100) / 100 : undefined,
+      max: max !== -Infinity ? Math.round(max * 100) / 100 : undefined,
+      isCurrency: existing ? existing.isCurrency : inferredCurrency,
+      isPercentage: existing ? existing.isPercentage : inferredPercentage,
+      isCalculated: existing?.isCalculated,
+      formula: existing?.formula,
+      isHidden: existing?.isHidden,
+      defaultAggregation: existing?.defaultAggregation,
     });
   });
 
@@ -136,14 +188,86 @@ export function inferColumns(records: DataRecord[]): ColumnMeta[] {
 }
 
 /**
- * Parses CSV raw text into an array of DataRecords
+ * Auto-detects the delimiter (comma, tab, or semicolon) from header + sample lines.
  */
-export function parseCSV(csvText: string): DataRecord[] {
-  const lines = csvText.trim().split(/\r?\n/);
+export function detectDelimiter(text: string): ',' | '\t' | ';' {
+  const sampleLines = text
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .split(/\r?\n/)
+    .slice(0, 5)
+    .filter((l) => l.trim().length > 0);
+
+  if (sampleLines.length === 0) return ',';
+
+  const candidates: (',' | '\t' | ';')[] = [',', '\t', ';'];
+  let bestDelimiter: ',' | '\t' | ';' = ',';
+  let bestScore = -1;
+
+  for (const delim of candidates) {
+    const counts = sampleLines.map((line) => parseDelimitedLine(line, delim).length);
+    const first = counts[0];
+    if (first <= 1) continue;
+    const consistent = counts.every((c) => c === first);
+    const score = first * (consistent ? 10 : 1);
+    if (score > bestScore) {
+      bestScore = score;
+      bestDelimiter = delim;
+    }
+  }
+
+  return bestDelimiter;
+}
+
+/**
+ * Parses a single delimited line respecting quoted values and escaped double-quotes ("").
+ */
+function parseDelimitedLine(line: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === delimiter && !inQuotes) {
+      result.push(current);
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  result.push(current);
+  return result;
+}
+
+/**
+ * Parses CSV, TSV (Excel/Google Sheets copy-paste), or semicolon-delimited text into DataRecords.
+ */
+export function parseCSV(rawText: string): DataRecord[] {
+  const cleanText = rawText.replace(/^\uFEFF/, '').trim();
+  const lines = cleanText.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length < 2) return [];
 
-  // Parse header line respecting quotes
-  const headers = parseCSVLine(lines[0]).map((h) => h.trim().replace(/^["']|["']$/g, ''));
+  const delimiter = detectDelimiter(cleanText);
+  const rawHeaders = parseDelimitedLine(lines[0], delimiter).map((h, idx) => {
+    const cleaned = h.trim().replace(/^["']|["']$/g, '');
+    return cleaned || `column_${idx + 1}`;
+  });
+
+  // Ensure unique header names
+  const seen = new Map<string, number>();
+  const headers = rawHeaders.map((h) => {
+    const count = seen.get(h) || 0;
+    seen.set(h, count + 1);
+    return count === 0 ? h : `${h}_${count + 1}`;
+  });
 
   const records: DataRecord[] = [];
 
@@ -151,17 +275,13 @@ export function parseCSV(csvText: string): DataRecord[] {
     const rawLine = lines[i].trim();
     if (!rawLine) continue;
 
-    const values = parseCSVLine(rawLine);
+    const values = parseDelimitedLine(rawLine, delimiter);
     const record: DataRecord = {};
 
     headers.forEach((header, index) => {
-      let val = values[index] !== undefined ? values[index].trim() : '';
-      val = val.replace(/^["']|["']$/g, '');
-
-      // Try casting to number
-      const cleaned = val.replace(/[$,€£]/g, '').trim();
-      const num = Number(cleaned);
-      if (val !== '' && !isNaN(num) && !/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(val)) {
+      const val = values[index] !== undefined ? values[index].trim() : '';
+      const num = parseNumericCell(val);
+      if (num !== null) {
         record[header] = num;
       } else if (val.toLowerCase() === 'true') {
         record[header] = true;
@@ -178,37 +298,16 @@ export function parseCSV(csvText: string): DataRecord[] {
   return records;
 }
 
-function parseCSVLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === '"' || char === "'") {
-      inQuotes = !inQuotes;
-    } else if (char === ',' && !inQuotes) {
-      result.push(current);
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  result.push(current);
-  return result;
-}
-
 /**
- * Parses JSON into an array of DataRecords
+ * Parses JSON into an array of DataRecords.
  */
 export function parseJSON(jsonText: string): DataRecord[] {
   try {
     const parsed = JSON.parse(jsonText);
     if (Array.isArray(parsed)) {
-      return parsed;
+      return parsed.filter((item) => item && typeof item === 'object');
     }
     if (parsed && typeof parsed === 'object') {
-      // Find the first array property
       for (const val of Object.values(parsed)) {
         if (Array.isArray(val) && val.length > 0 && typeof val[0] === 'object') {
           return val as DataRecord[];
@@ -224,7 +323,215 @@ export function parseJSON(jsonText: string): DataRecord[] {
 }
 
 /**
- * Applies real-time global filters to the dataset records
+ * Parses an Excel (.xlsx / .xls) workbook ArrayBuffer into sheets of DataRecords.
+ */
+export function parseExcelWorkbook(buffer: ArrayBuffer): {
+  sheetNames: string[];
+  sheets: Record<string, DataRecord[]>;
+} {
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+  const sheetNames = workbook.SheetNames;
+  const sheets: Record<string, DataRecord[]> = {};
+
+  for (const name of sheetNames) {
+    const worksheet = workbook.Sheets[name];
+    const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, {
+      defval: '',
+      raw: false,
+    });
+
+    sheets[name] = rawRows.map((row) => {
+      const normalized: DataRecord = {};
+      Object.entries(row).forEach(([k, v]) => {
+        const cleanKey = k.trim();
+        if (v instanceof Date) {
+          normalized[cleanKey] = v.toISOString().split('T')[0];
+        } else {
+          const num = parseNumericCell(v);
+          if (num !== null) {
+            normalized[cleanKey] = num;
+          } else if (String(v).toLowerCase() === 'true') {
+            normalized[cleanKey] = true;
+          } else if (String(v).toLowerCase() === 'false') {
+            normalized[cleanKey] = false;
+          } else {
+            normalized[cleanKey] = v !== undefined && v !== null ? String(v) : '';
+          }
+        }
+      });
+      return normalized;
+    });
+  }
+
+  return { sheetNames, sheets };
+}
+
+/**
+ * Applies data cleaning rules and enforces manual column type overrides.
+ */
+export function cleanAndCoerceRecords(
+  records: DataRecord[],
+  columns: ColumnMeta[],
+  cleaning: DataCleaningOptions
+): {
+  records: DataRecord[];
+  columns: ColumnMeta[];
+  duplicatesRemoved: number;
+  emptyCellsFilled: number;
+} {
+  let emptyCellsFilled = 0;
+
+  let processed: DataRecord[] = records.map((row) => {
+    const next: DataRecord = {};
+
+    columns.forEach((col) => {
+      let val = row[col.key];
+
+      if (cleaning.trimWhitespace && typeof val === 'string') {
+        val = val.trim();
+      }
+
+      if (col.type === 'number') {
+        const parsed = parseNumericCell(val);
+        if (parsed !== null) {
+          next[col.key] = parsed;
+        } else if (cleaning.fillEmptyNumbersWithZero) {
+          next[col.key] = 0;
+          emptyCellsFilled++;
+        } else {
+          next[col.key] = null;
+        }
+      } else if (col.type === 'boolean') {
+        if (typeof val === 'boolean') {
+          next[col.key] = val;
+        } else {
+          const s = String(val ?? '').toLowerCase().trim();
+          next[col.key] = s === 'true' || s === 'yes' || s === '1';
+        }
+      } else if (col.type === 'date') {
+        const s = String(val ?? '').trim();
+        next[col.key] = s;
+      } else {
+        // Explicit string / category coercion (important for ZIP codes / numeric IDs)
+        next[col.key] = val !== undefined && val !== null ? String(val) : '';
+      }
+    });
+
+    return next;
+  });
+
+  let duplicatesRemoved = 0;
+  if (cleaning.removeDuplicates) {
+    const seen = new Set<string>();
+    const deduped: DataRecord[] = [];
+    for (const row of processed) {
+      const signature = JSON.stringify(row);
+      if (!seen.has(signature)) {
+        seen.add(signature);
+        deduped.push(row);
+      } else {
+        duplicatesRemoved++;
+      }
+    }
+    processed = deduped;
+  }
+
+  const updatedColumns = inferColumns(processed, columns);
+
+  return {
+    records: processed,
+    columns: updatedColumns,
+    duplicatesRemoved,
+    emptyCellsFilled,
+  };
+}
+
+/**
+ * Buckets a raw date string into Daily, Weekly, Monthly, Quarterly, or Yearly labels
+ * with a lexicographically sortable sortKey.
+ */
+export function bucketDateValue(
+  rawDate: string,
+  granularity: DateGranularity = 'raw'
+): { label: string; sortKey: string } {
+  if (!rawDate || granularity === 'raw') {
+    return { label: rawDate || 'Uncategorized', sortKey: rawDate || '' };
+  }
+
+  // Handle YYYY-MM directly without timezone shift
+  const ymMatch = /^(\d{4})-(\d{2})$/.exec(rawDate.trim());
+  let year: number;
+  let month: number; // 0-11
+  let day: number;
+
+  if (ymMatch) {
+    year = parseInt(ymMatch[1], 10);
+    month = parseInt(ymMatch[2], 10) - 1;
+    day = 1;
+  } else {
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(rawDate.trim());
+    if (ymdMatch) {
+      year = parseInt(ymdMatch[1], 10);
+      month = parseInt(ymdMatch[2], 10) - 1;
+      day = parseInt(ymdMatch[3], 10);
+    } else {
+      const parsed = new Date(rawDate);
+      if (isNaN(parsed.getTime())) {
+        return { label: rawDate, sortKey: rawDate };
+      }
+      year = parsed.getFullYear();
+      month = parsed.getMonth();
+      day = parsed.getDate();
+    }
+  }
+
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const mm = String(month + 1).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+
+  switch (granularity) {
+    case 'day':
+      return {
+        label: `${monthNames[month]} ${day}, ${year}`,
+        sortKey: `${year}-${mm}-${dd}`,
+      };
+    case 'week': {
+      // Compute ISO week number
+      const d = new Date(Date.UTC(year, month, day));
+      const dayNum = d.getUTCDay() || 7;
+      d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+      const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+      const wk = String(weekNo).padStart(2, '0');
+      return {
+        label: `W${wk} ${d.getUTCFullYear()}`,
+        sortKey: `${d.getUTCFullYear()}-W${wk}`,
+      };
+    }
+    case 'month':
+      return {
+        label: `${monthNames[month]} ${year}`,
+        sortKey: `${year}-${mm}`,
+      };
+    case 'quarter': {
+      const q = Math.floor(month / 3) + 1;
+      return {
+        label: `Q${q} ${year}`,
+        sortKey: `${year}-Q${q}`,
+      };
+    }
+    case 'year':
+      return {
+        label: `${year}`,
+        sortKey: `${year}`,
+      };
+    default:
+      return { label: rawDate, sortKey: rawDate };
+  }
+}
+
+/**
+ * Applies real-time global filters (search, date range, categorical multi-select, numeric ranges).
  */
 export function filterRecords(
   records: DataRecord[],
@@ -235,6 +542,19 @@ export function filterRecords(
   if (!records || records.length === 0) return [];
 
   const dateCol = dateColumnKey || columns.find((c) => c.type === 'date')?.key;
+
+  // Determine latest date in dataset for relative presets (30d / 90d / ytd) so historical datasets work intuitively
+  let referenceDate = new Date();
+  if (dateCol && filters.dateRange.preset !== 'all' && filters.dateRange.preset !== 'custom') {
+    let maxTs = -Infinity;
+    for (const r of records) {
+      const ts = Date.parse(String(r[dateCol] ?? ''));
+      if (!isNaN(ts) && ts > maxTs) maxTs = ts;
+    }
+    if (maxTs > -Infinity) {
+      referenceDate = new Date(maxTs);
+    }
+  }
 
   return records.filter((row) => {
     // 1. Search query across all keys
@@ -253,16 +573,14 @@ export function filterRecords(
       const rowTimestamp = Date.parse(rowDateVal);
 
       if (!isNaN(rowTimestamp)) {
-        const now = new Date();
-
         if (filters.dateRange.preset === '30d') {
-          const past30 = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).getTime();
+          const past30 = referenceDate.getTime() - 30 * 24 * 60 * 60 * 1000;
           if (rowTimestamp < past30) return false;
         } else if (filters.dateRange.preset === '90d') {
-          const past90 = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).getTime();
+          const past90 = referenceDate.getTime() - 90 * 24 * 60 * 60 * 1000;
           if (rowTimestamp < past90) return false;
         } else if (filters.dateRange.preset === 'ytd') {
-          const startOfYear = new Date(now.getFullYear(), 0, 1).getTime();
+          const startOfYear = new Date(referenceDate.getFullYear(), 0, 1).getTime();
           if (rowTimestamp < startOfYear) return false;
         } else if (filters.dateRange.preset === 'custom') {
           if (filters.dateRange.startDate) {
@@ -287,13 +605,14 @@ export function filterRecords(
       }
     }
 
-    // 4. Metric Range Thresholds
-    if (filters.metricRange && filters.metricRange.columnKey) {
-      const { columnKey, min, max } = filters.metricRange;
-      const num = Number(row[columnKey]);
-      if (!isNaN(num)) {
-        if (min !== undefined && num < min) return false;
-        if (max !== undefined && num > max) return false;
+    // 4. Numeric Range Thresholds (supports multiple numeric columns simultaneously)
+    if (filters.metricRanges) {
+      for (const [colKey, range] of Object.entries(filters.metricRanges)) {
+        if (range.min === undefined && range.max === undefined) continue;
+        const num = parseNumericCell(row[colKey]);
+        if (num === null) return false;
+        if (range.min !== undefined && num < range.min) return false;
+        if (range.max !== undefined && num > range.max) return false;
       }
     }
 
@@ -301,88 +620,202 @@ export function filterRecords(
   });
 }
 
+function computeAgg(vals: number[], agg: AggregationType): number {
+  if (!vals || vals.length === 0) return 0;
+  if (agg === 'count') return vals.length;
+  if (agg === 'sum') return vals.reduce((a, b) => a + b, 0);
+  if (agg === 'avg') return vals.reduce((a, b) => a + b, 0) / vals.length;
+  if (agg === 'max') return Math.max(...vals);
+  if (agg === 'min') return Math.min(...vals);
+  if (agg === 'median') {
+    const sorted = [...vals].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  return vals.reduce((a, b) => a + b, 0);
+}
+
 /**
- * Aggregates records for a specific widget configuration
+ * Aggregates records for a specific widget configuration.
+ * Supports date granularity bucketing, secondaryDimension multi-series,
+ * and 2-metric (+ bubble Z) scatter plotting.
  */
 export function aggregateWidgetData(
   records: DataRecord[],
-  widget: WidgetConfig
+  widget: WidgetConfig,
+  measures: Measure[] = [],
+  columns: ColumnMeta[] = []
 ): AggregatedDataPoint[] {
   if (!records || records.length === 0) return [];
 
-  const { dimension, secondaryDimension, metric, aggregation, sortBy, limit } = widget;
+  const {
+    dimension,
+    secondaryDimension,
+    metric,
+    xMetric,
+    zMetric,
+    dateGranularity,
+    aggregation,
+    sortBy,
+    limit,
+    chartType,
+  } = widget;
 
-  // Group by primary dimension
-  const groups = new Map<string, { values: number[]; records: DataRecord[]; subMap?: Map<string, number[]> }>();
+  const activeMeasure = findMeasureByKey(measures, metric);
+  const xMeasure = findMeasureByKey(measures, xMetric);
+  const zMeasure = findMeasureByKey(measures, zMetric);
+
+  // Special case: Raw row-level scatter plot when dimension === '__raw__'
+  if (chartType === 'scatter' && dimension === '__raw__') {
+    const points: AggregatedDataPoint[] = records.slice(0, limit || 100).map((row, idx) => {
+      const yVal = activeMeasure
+        ? evaluateMeasure(activeMeasure.formula, [row], measures, columns, records)
+        : metric === '__count__'
+        ? 1
+        : parseNumericCell(row[metric]) ?? 0;
+      const xVal = xMeasure
+        ? evaluateMeasure(xMeasure.formula, [row], measures, columns, records)
+        : xMetric
+        ? parseNumericCell(row[xMetric]) ?? idx + 1
+        : idx + 1;
+      const zVal = zMeasure
+        ? evaluateMeasure(zMeasure.formula, [row], measures, columns, records)
+        : zMetric
+        ? parseNumericCell(row[zMetric]) ?? 1
+        : undefined;
+      const firstStrKey = Object.keys(row).find((k) => typeof row[k] === 'string');
+      return {
+        label: firstStrKey ? String(row[firstStrKey]) : `Row ${idx + 1}`,
+        value: Math.round(yVal * 100) / 100,
+        xValue: Math.round(xVal * 100) / 100,
+        zValue: zVal !== undefined ? Math.round(zVal * 100) / 100 : undefined,
+        count: 1,
+        rawRecords: [row],
+      };
+    });
+    return points;
+  }
+
+  // Group by primary dimension (with optional date granularity bucketing)
+  const groups = new Map<
+    string,
+    {
+      label: string;
+      sortKey: string;
+      values: number[];
+      xValues: number[];
+      zValues: number[];
+      records: DataRecord[];
+      subMap?: Map<string, number[]>;
+      subRecMap?: Map<string, DataRecord[]>;
+    }
+  >();
+
+  const allSeriesKeys = new Set<string>();
 
   records.forEach((row) => {
     const rawDim = row[dimension];
-    const dimLabel = rawDim !== null && rawDim !== undefined && String(rawDim).trim() !== ''
-      ? String(rawDim)
-      : 'Uncategorized';
+    const rawStr =
+      rawDim !== null && rawDim !== undefined && String(rawDim).trim() !== ''
+        ? String(rawDim)
+        : 'Uncategorized';
+
+    const { label: dimLabel, sortKey } =
+      dateGranularity && dateGranularity !== 'raw'
+        ? bucketDateValue(rawStr, dateGranularity)
+        : { label: rawStr, sortKey: rawStr };
 
     let metricVal = 1;
-    if (metric && metric !== '__count__') {
-      const rawMetric = row[metric];
-      const parsed = typeof rawMetric === 'number' ? rawMetric : Number(String(rawMetric).replace(/[$,€£%]/g, ''));
-      metricVal = !isNaN(parsed) ? parsed : 0;
+    if (!activeMeasure && metric && metric !== '__count__') {
+      metricVal = parseNumericCell(row[metric]) ?? 0;
     }
+
+    const xVal = !xMeasure && xMetric && xMetric !== '__count__' ? (parseNumericCell(row[xMetric]) ?? 0) : 1;
+    const zVal = !zMeasure && zMetric && zMetric !== '__count__' ? (parseNumericCell(row[zMetric]) ?? 0) : 1;
 
     if (!groups.has(dimLabel)) {
       groups.set(dimLabel, {
+        label: dimLabel,
+        sortKey,
         values: [],
+        xValues: [],
+        zValues: [],
         records: [],
         subMap: secondaryDimension ? new Map<string, number[]>() : undefined,
+        subRecMap: secondaryDimension && activeMeasure ? new Map<string, DataRecord[]>() : undefined,
       });
     }
 
     const group = groups.get(dimLabel)!;
     group.values.push(metricVal);
+    if (xMetric) group.xValues.push(xVal);
+    if (zMetric) group.zValues.push(zVal);
     group.records.push(row);
 
     if (secondaryDimension && group.subMap) {
       const rawSec = row[secondaryDimension];
-      const secLabel = rawSec !== null && rawSec !== undefined && String(rawSec).trim() !== ''
-        ? String(rawSec)
-        : 'Other';
+      const secLabel =
+        rawSec !== null && rawSec !== undefined && String(rawSec).trim() !== ''
+          ? String(rawSec)
+          : 'Other';
 
+      allSeriesKeys.add(secLabel);
       if (!group.subMap.has(secLabel)) {
         group.subMap.set(secLabel, []);
       }
       group.subMap.get(secLabel)!.push(metricVal);
+
+      if (group.subRecMap) {
+        if (!group.subRecMap.has(secLabel)) {
+          group.subRecMap.set(secLabel, []);
+        }
+        group.subRecMap.get(secLabel)!.push(row);
+      }
     }
   });
 
-  // Calculate aggregated value
-  const computeAgg = (vals: number[], agg: typeof aggregation): number => {
-    if (!vals || vals.length === 0) return 0;
-    if (agg === 'count') return vals.length;
-    if (agg === 'sum') return vals.reduce((a, b) => a + b, 0);
-    if (agg === 'avg') return vals.reduce((a, b) => a + b, 0) / vals.length;
-    if (agg === 'max') return Math.max(...vals);
-    if (agg === 'min') return Math.min(...vals);
-    if (agg === 'median') {
-      const sorted = [...vals].sort((a, b) => a - b);
-      const mid = Math.floor(sorted.length / 2);
-      return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-    }
-    return vals.reduce((a, b) => a + b, 0);
-  };
-
   const points: AggregatedDataPoint[] = [];
 
-  groups.forEach((data, label) => {
-    const value = computeAgg(data.values, aggregation);
+  groups.forEach((data) => {
+    const value = activeMeasure
+      ? evaluateMeasure(activeMeasure.formula, data.records, measures, columns, records)
+      : computeAgg(data.values, aggregation);
+
+    const computedX = xMeasure
+      ? evaluateMeasure(xMeasure.formula, data.records, measures, columns, records)
+      : xMetric
+      ? computeAgg(data.xValues, aggregation)
+      : data.values.length;
+
+    const computedZ = zMeasure
+      ? evaluateMeasure(zMeasure.formula, data.records, measures, columns, records)
+      : zMetric
+      ? computeAgg(data.zValues, aggregation)
+      : undefined;
+
     const point: AggregatedDataPoint = {
-      label,
+      label: data.label,
+      sortKey: data.sortKey,
       value: Math.round(value * 100) / 100,
-      count: data.values.length,
+      xValue: Math.round(computedX * 100) / 100,
+      zValue: computedZ !== undefined ? Math.round(computedZ * 100) / 100 : undefined,
+      count: data.records.length,
       rawRecords: data.records,
     };
 
     if (secondaryDimension && data.subMap) {
-      data.subMap.forEach((subVals, subKey) => {
-        point[subKey] = Math.round(computeAgg(subVals, aggregation) * 100) / 100;
+      allSeriesKeys.forEach((sKey) => {
+        if (activeMeasure && data.subRecMap) {
+          const subRows = data.subRecMap.get(sKey) || [];
+          const mVal =
+            subRows.length > 0
+              ? evaluateMeasure(activeMeasure.formula, subRows, measures, columns, records)
+              : 0;
+          point[sKey] = Math.round(mVal * 100) / 100;
+        } else {
+          const subVals = data.subMap!.get(sKey);
+          point[sKey] = subVals ? Math.round(computeAgg(subVals, aggregation) * 100) / 100 : 0;
+        }
       });
     }
 
@@ -395,9 +828,10 @@ export function aggregateWidgetData(
   } else if (sortBy === 'value_asc') {
     points.sort((a, b) => a.value - b.value);
   } else if (sortBy === 'label_asc') {
-    points.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+    points.sort((a, b) =>
+      (a.sortKey || a.label).localeCompare(b.sortKey || b.label, undefined, { numeric: true })
+    );
   } else {
-    // Default: descending by value
     points.sort((a, b) => b.value - a.value);
   }
 
@@ -409,16 +843,61 @@ export function aggregateWidgetData(
   return points;
 }
 
+const RESERVED_POINT_KEYS = new Set([
+  'label',
+  'sortKey',
+  'value',
+  'xValue',
+  'zValue',
+  'secondaryLabel',
+  'count',
+  'rawRecords',
+]);
+
 /**
- * Calculates a single KPI metric value with optional previous period or benchmark comparison
+ * Extracts multi-series keys (from secondaryDimension) present on aggregated data points.
+ */
+export function extractSeriesKeys(data: AggregatedDataPoint[]): string[] {
+  if (!data || data.length === 0) return [];
+  const totals = new Map<string, number>();
+  data.forEach((pt) => {
+    Object.keys(pt).forEach((k) => {
+      if (!RESERVED_POINT_KEYS.has(k) && typeof pt[k] === 'number') {
+        totals.set(k, (totals.get(k) || 0) + pt[k]);
+      }
+    });
+  });
+  return Array.from(totals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([k]) => k);
+}
+
+/**
+ * Calculates a single KPI metric value with min/max/avg summary.
  */
 export function calculateKpi(
   records: DataRecord[],
   metricKey: string,
-  aggregation: AggregationType
+  aggregation: AggregationType,
+  measures: Measure[] = [],
+  columns: ColumnMeta[] = []
 ): { value: number; count: number; min: number; max: number; avg: number } {
   if (!records || records.length === 0) {
     return { value: 0, count: 0, min: 0, max: 0, avg: 0 };
+  }
+
+  const activeMeasure = findMeasureByKey(measures, metricKey);
+  if (activeMeasure) {
+    const val = evaluateMeasure(activeMeasure.formula, records, measures, columns, records);
+    const rounded = Math.round(val * 100) / 100;
+    return {
+      value: rounded,
+      count: records.length,
+      min: rounded,
+      max: rounded,
+      avg: rounded,
+    };
   }
 
   const values: number[] = [];
@@ -426,9 +905,8 @@ export function calculateKpi(
     if (metricKey === '__count__') {
       values.push(1);
     } else {
-      const raw = row[metricKey];
-      const parsed = typeof raw === 'number' ? raw : Number(String(raw).replace(/[$,€£%]/g, ''));
-      if (!isNaN(parsed)) values.push(parsed);
+      const parsed = parseNumericCell(row[metricKey]);
+      if (parsed !== null) values.push(parsed);
     }
   });
 
@@ -441,16 +919,7 @@ export function calculateKpi(
   const min = Math.min(...values);
   const max = Math.max(...values);
 
-  let finalValue = sum;
-  if (aggregation === 'count') finalValue = values.length;
-  else if (aggregation === 'avg') finalValue = avg;
-  else if (aggregation === 'max') finalValue = max;
-  else if (aggregation === 'min') finalValue = min;
-  else if (aggregation === 'median') {
-    const sorted = [...values].sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    finalValue = sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-  }
+  const finalValue = computeAgg(values, aggregation);
 
   return {
     value: Math.round(finalValue * 100) / 100,
@@ -462,18 +931,27 @@ export function calculateKpi(
 }
 
 /**
- * Generates Cross-Tabulation Matrix for Heatmap
+ * Generates Cross-Tabulation Matrix for Heatmap.
  */
 export function generateCrossTabMatrix(
   records: DataRecord[],
   rowDimension: string,
   colDimension: string,
   metric: string,
-  aggregation: AggregationType
-): { rows: string[]; cols: string[]; matrix: { row: string; col: string; value: number; count: number }[]; maxValue: number } {
+  aggregation: AggregationType,
+  measures: Measure[] = [],
+  columns: ColumnMeta[] = []
+): {
+  rows: string[];
+  cols: string[];
+  matrix: { row: string; col: string; value: number; count: number }[];
+  maxValue: number;
+} {
+  const activeMeasure = findMeasureByKey(measures, metric);
   const rowSet = new Set<string>();
   const colSet = new Set<string>();
   const cellMap = new Map<string, number[]>();
+  const cellRecMap = new Map<string, DataRecord[]>();
 
   records.forEach((r) => {
     const rowKey = String(r[rowDimension] ?? 'Uncategorized');
@@ -482,17 +960,19 @@ export function generateCrossTabMatrix(
     colSet.add(colKey);
 
     const cellKey = `${rowKey}:::${colKey}`;
-    let val = 1;
-    if (metric && metric !== '__count__') {
-      const rawVal = r[metric];
-      const parsed = typeof rawVal === 'number' ? rawVal : Number(String(rawVal).replace(/[$,€£%]/g, ''));
-      val = !isNaN(parsed) ? parsed : 0;
+    if (activeMeasure) {
+      if (!cellRecMap.has(cellKey)) cellRecMap.set(cellKey, []);
+      cellRecMap.get(cellKey)!.push(r);
+    } else {
+      let val = 1;
+      if (metric && metric !== '__count__') {
+        val = parseNumericCell(r[metric]) ?? 0;
+      }
+      if (!cellMap.has(cellKey)) {
+        cellMap.set(cellKey, []);
+      }
+      cellMap.get(cellKey)!.push(val);
     }
-
-    if (!cellMap.has(cellKey)) {
-      cellMap.set(cellKey, []);
-    }
-    cellMap.get(cellKey)!.push(val);
   });
 
   const rows = Array.from(rowSet).slice(0, 10);
@@ -504,18 +984,23 @@ export function generateCrossTabMatrix(
   rows.forEach((row) => {
     cols.forEach((col) => {
       const cellKey = `${row}:::${col}`;
-      const vals = cellMap.get(cellKey) || [];
       let val = 0;
-      if (vals.length > 0) {
-        if (aggregation === 'count') val = vals.length;
-        else if (aggregation === 'avg') val = vals.reduce((a, b) => a + b, 0) / vals.length;
-        else if (aggregation === 'max') val = Math.max(...vals);
-        else if (aggregation === 'min') val = Math.min(...vals);
-        else val = vals.reduce((a, b) => a + b, 0);
+      let count = 0;
+      if (activeMeasure) {
+        const cellRows = cellRecMap.get(cellKey) || [];
+        count = cellRows.length;
+        val =
+          cellRows.length > 0
+            ? evaluateMeasure(activeMeasure.formula, cellRows, measures, columns, records)
+            : 0;
+      } else {
+        const vals = cellMap.get(cellKey) || [];
+        count = vals.length;
+        val = vals.length > 0 ? computeAgg(vals, aggregation) : 0;
       }
       val = Math.round(val * 10) / 10;
       if (val > maxValue) maxValue = val;
-      matrix.push({ row, col, value: val, count: vals.length });
+      matrix.push({ row, col, value: val, count });
     });
   });
 
@@ -523,7 +1008,7 @@ export function generateCrossTabMatrix(
 }
 
 /**
- * Format metric value with currency, compact number or percentage
+ * Format metric value with currency, compact number or percentage.
  */
 export function formatMetric(
   val: number | undefined | null,
@@ -556,26 +1041,48 @@ export function formatMetric(
 }
 
 /**
- * Palette color scales for charts
+ * Palette color scales for charts (distinct multi-series hues first, then tonal variations).
  */
 export const PALETTES: Record<string, string[]> = {
-  indigo: ['#6366f1', '#818cf8', '#4f46e5', '#a5b4fc', '#3730a3', '#c7d2fe'],
-  emerald: ['#10b981', '#34d399', '#059669', '#6ee7b7', '#047857', '#a7f3d0'],
-  amber: ['#f59e0b', '#fbbf24', '#d97706', '#fcd34d', '#b45309', '#fde68a'],
-  rose: ['#f43f5e', '#fb7185', '#e11d48', '#fda4af', '#be123c', '#fecdd3'],
-  cyan: ['#06b6d4', '#22d3ee', '#0891b2', '#67e8f9', '#0e7490', '#a5f3fc'],
-  monochrome: ['#cbd5e1', '#94a3b8', '#64748b', '#475569', '#334155', '#1e293b'],
+  mavennet: ['#E05E10', '#1D4ED8', '#0D9488', '#F59E0B', '#DC2626', '#7C3AED', '#F28540', '#3B82F6'],
+  indigo: ['#1D4ED8', '#E05E10', '#10b981', '#06b6d4', '#f43f5e', '#a855f7', '#3b82f6', '#34d399'],
+  emerald: ['#10b981', '#06b6d4', '#1D4ED8', '#E05E10', '#34d399', '#14b8a6', '#84cc16', '#22d3ee'],
+  amber: ['#E05E10', '#f59e0b', '#1D4ED8', '#10b981', '#fb923c', '#eab308', '#fbbf24', '#06b6d4'],
+  rose: ['#f43f5e', '#E05E10', '#1D4ED8', '#06b6d4', '#ec4899', '#fb7185', '#a855f7', '#10b981'],
+  cyan: ['#06b6d4', '#1D4ED8', '#E05E10', '#10b981', '#38bdf8', '#22d3ee', '#818cf8', '#f43f5e'],
+  monochrome: ['#252423', '#605E5C', '#8A8886', '#A19F9D', '#484644', '#C8C6C4', '#323130', '#E1DFDD'],
 };
 
 export function getPaletteColors(palette: string): string[] {
-  return PALETTES[palette] || PALETTES.indigo;
+  return PALETTES[palette] || PALETTES.mavennet;
+}
+
+function sanitizeExportFilename(rawName: string, ext: string): string {
+  const withoutExt = rawName.replace(new RegExp(`\\.${ext}$`, 'i'), '');
+  const clean = withoutExt
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return `${clean || 'mavennet_export'}.${ext}`;
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 /**
- * Triggers browser download of CSV
+ * Triggers browser download of CSV (UTF-8 BOM prefixed for seamless Excel compatibility).
  */
-export function downloadCSV(records: DataRecord[], filename = 'export.csv') {
-  if (!records || records.length === 0) return;
+export function downloadCSV(records: DataRecord[], filename = 'export.csv'): boolean {
+  if (!records || records.length === 0) return false;
   const headers = Object.keys(records[0]);
   const rows = records.map((r) =>
     headers
@@ -585,28 +1092,50 @@ export function downloadCSV(records: DataRecord[], filename = 'export.csv') {
       })
       .join(',')
   );
-  const csvContent = [headers.join(','), ...rows].join('\n');
+  const csvContent = '\uFEFF' + [headers.map((h) => `"${h.replace(/"/g, '""')}"`).join(','), ...rows].join('\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  triggerBlobDownload(blob, sanitizeExportFilename(filename, 'csv'));
+  return true;
 }
 
 /**
- * Triggers browser download of JSON
+ * Triggers browser download of an Excel Workbook (.xlsx).
  */
-export function downloadJSON(records: DataRecord[], filename = 'export.json') {
+export function downloadExcel(
+  records: DataRecord[],
+  filename = 'export.xlsx',
+  sheetName = 'Data'
+): boolean {
+  if (!records || records.length === 0) return false;
+  const worksheet = XLSX.utils.json_to_sheet(records);
+  const headers = Object.keys(records[0]);
+  worksheet['!cols'] = headers.map((h) => {
+    const maxLen = Math.min(
+      40,
+      Math.max(
+        h.length,
+        ...records.slice(0, 100).map((r) => String(r[h] ?? '').length)
+      )
+    );
+    return { wch: maxLen + 3 };
+  });
+  const workbook = XLSX.utils.book_new();
+  const safeSheet = sheetName.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Data';
+  XLSX.utils.book_append_sheet(workbook, worksheet, safeSheet);
+  const arrayBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([arrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerBlobDownload(blob, sanitizeExportFilename(filename, 'xlsx'));
+  return true;
+}
+
+/**
+ * Triggers browser download of JSON.
+ */
+export function downloadJSON(records: DataRecord[], filename = 'export.json'): boolean {
   const jsonContent = JSON.stringify(records, null, 2);
   const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  triggerBlobDownload(blob, sanitizeExportFilename(filename, 'json'));
+  return true;
 }

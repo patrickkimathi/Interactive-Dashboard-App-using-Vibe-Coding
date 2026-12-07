@@ -17,18 +17,17 @@ export const FunnelChartWidget: React.FC<FunnelChartWidgetProps> = ({
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-slate-500">
+      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
         No data points available for current filters
       </div>
     );
   }
 
-  // Sort descending by value to form a funnel
   const funnelSteps = [...data].sort((a, b) => b.value - a.value).slice(0, 6);
   const maxValue = funnelSteps[0]?.value || 1;
 
   return (
-    <div className="w-full h-64 flex flex-col justify-center gap-2.5 px-2">
+    <div className="w-full h-64 flex flex-col justify-center gap-2.5 px-1">
       {funnelSteps.map((step, idx) => {
         const widthPct = Math.max(12, Math.round((step.value / maxValue) * 100));
         const conversionPct =
@@ -43,25 +42,24 @@ export const FunnelChartWidget: React.FC<FunnelChartWidgetProps> = ({
             className="group cursor-pointer"
           >
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-medium text-slate-200 group-hover:text-indigo-400 transition-colors">
+              <span className="font-medium text-[#252423] group-hover:text-[#0078D4] transition-colors">
                 {step.label}
               </span>
-              <div className="flex items-center gap-2 font-mono tabular-nums text-slate-400">
-                <span className="text-slate-100 font-semibold">
+              <div className="flex items-center gap-2 font-mono tabular-nums text-[#605E5C]">
+                <span className="text-[#252423] font-semibold">
                   {formatMetric(step.value, { compact: true, prefix: config.prefix })}
                 </span>
-                <span className="text-[11px] text-slate-500">
+                <span className="text-[11px] text-[#797775]">
                   {idx > 0 ? `(${conversionPct}% step)` : '(Baseline)'} · {overallPct}%
                 </span>
               </div>
             </div>
-            <div className="w-full h-5 bg-slate-800/80 rounded-md overflow-hidden flex items-center p-0.5">
+            <div className="w-full h-5 bg-[#F3F2F1] rounded overflow-hidden flex items-center p-0.5">
               <div
-                className="h-full rounded-xs transition-all duration-500 flex items-center justify-end px-2"
+                className="h-full rounded-xs transition-all duration-300"
                 style={{
                   width: `${widthPct}%`,
                   backgroundColor: barColor,
-                  opacity: 0.85,
                 }}
               />
             </div>

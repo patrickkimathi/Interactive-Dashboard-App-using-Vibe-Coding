@@ -3,8 +3,8 @@
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #0b0f19;
-    color: #f1f5f9;
+    background-color: #f3f2f1;
+    color: #252423;
   }
 
   code, pre, .font-mono {
@@ -12,7 +12,13 @@
   }
 }
 
-/* Custom sleek scrollbar for tables and cards */
+/* Subtle Power BI canvas grid background when gridlines toggled on */
+.pbi-canvas-grid {
+  background-image: radial-gradient(#d2d0ce 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Clean thin scrollbars for studio panes and grids */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -23,46 +29,53 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.2);
+  background: rgba(96, 94, 92, 0.28);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(96, 94, 92, 0.48);
 }
 
 /* Print optimizations for offline reporting */
 @media print {
-  header, footer, .no-export, button {
-    display: none !important;
+  html,
+  body,
+  #root,
+  .studio-shell,
+  main {
+    height: auto !important;
+    min-height: 0 !important;
+    width: auto !important;
+    overflow: visible !important;
+    background-color: #ffffff !important;
+    color: #252423 !important;
   }
 
-  body {
-    background-color: #ffffff !important;
-    color: #0f172a !important;
+  header,
+  footer,
+  nav,
+  aside,
+  .no-export,
+  [data-no-export="true"] {
+    display: none !important;
   }
 
   #dashboard-content-area {
     max-width: 100% !important;
+    width: 100% !important;
     padding: 0 !important;
     margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
   }
 
   [id^="widget-card-"] {
     background-color: #ffffff !important;
-    border: 1px solid #cbd5e1 !important;
-    color: #0f172a !important;
+    border: 1px solid #d2d0ce !important;
+    color: #252423 !important;
     break-inside: avoid;
     page-break-inside: avoid;
     box-shadow: none !important;
-  }
-
-  [id^="widget-card-"] h3,
-  [id^="widget-card-"] .tabular-nums {
-    color: #0f172a !important;
-  }
-
-  [id^="widget-card-"] text {
-    fill: #475569 !important;
   }
 }

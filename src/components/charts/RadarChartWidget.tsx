@@ -28,7 +28,7 @@ export const RadarChartWidget: React.FC<RadarChartWidgetProps> = ({
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
+      <div className="flex h-full min-h-[100px] items-center justify-center text-xs text-[#605E5C]">
         No data points available for current filters
       </div>
     );
@@ -37,7 +37,7 @@ export const RadarChartWidget: React.FC<RadarChartWidgetProps> = ({
   const radarData = data.slice(0, 8);
 
   return (
-    <div className="w-full h-64">
+    <div className="w-full h-full min-h-0">
       <ResponsiveContainer width="100%" height="100%">
         <RadarChart data={radarData} margin={{ top: 10, right: 25, bottom: 10, left: 25 }}>
           <PolarGrid stroke="#D2D0CE" />

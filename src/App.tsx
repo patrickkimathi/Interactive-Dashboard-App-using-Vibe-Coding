@@ -55,6 +55,18 @@ import {
   DASHBOARD_TEMPLATES,
   generateTemplateWidgets,
 } from './utils/dashboardTemplates';
+import {
+  WidgetRect,
+  DEFAULT_CANVAS_WIDTH,
+  colSpanFromWidth,
+  normalizeWidgetsLayout,
+  tidyWidgetsLayout,
+  placeNewWidget,
+  placeDuplicatedWidget,
+  getNextZIndex,
+  getMinZIndex,
+  hasExplicitGeometry,
+} from './utils/canvasLayout';
 import { PowerBIRibbon } from './components/PowerBIRibbon';
 import { SimpleTopBar } from './components/SimpleTopBar';
 import { PowerBIPanes } from './components/PowerBIPanes';
@@ -285,7 +297,10 @@ export default function App() {
   const handleApplyCustomDataset = (newDataset: Dataset) => {
     setActiveDataset(newDataset);
     setFilters(INITIAL_FILTERS);
-    const starterWidgets = generateTemplateWidgets(newDataset, 'executive');
+    const starterWidgets = normalizeWidgetsLayout(
+      generateTemplateWidgets(newDataset, 'executive'),
+      DEFAULT_CANVAS_WIDTH
+    );
     setPages([{ id: 'page_1', name: 'Page 1', widgets: starterWidgets }]);
     setHistoryPast([]);
     setHistoryFuture([]);
@@ -299,9 +314,15 @@ export default function App() {
   };
 
   // One-Click Instant Auto-Dashboard Template Switcher
-  const handleApplyTemplate = (templateId: DashboardTemplateId) => {
+  const handleApplyTemplate = (
+    templateId: DashboardTemplateId,
+    canvasWidth?: number
+  ) => {
     if (!activeDataset) return;
-    const generated = generateTemplateWidgets(activeDataset, templateId);
+    const generated = normalizeWidgetsLayout(
+      generateTemplateWidgets(activeDataset, templateId),
+      canvasWidth || DEFAULT_CANVAS_WIDTH
+    );
     updateActivePageWidgets(() => generated);
     setActiveTemplateId(templateId);
     setSelectedWidgetId(generated[0]?.id || null);
@@ -373,7 +394,10 @@ export default function App() {
     skipNextDirtyRef.current = true;
     const safePages =
       project.pages && project.pages.length > 0
-        ? project.pages
+        ? project.pages.map((p) => ({
+            ...p,
+            widgets: normalizeWidgetsLayout(p.widgets || [], DEFAULT_CANVAS_WIDTH),
+          }))
         : [{ id: 'page_1', name: 'Page 1', widgets: [] }];
     const resolvedActivePageId = safePages.some((p) => p.id === project.activePageId)
       ? project.activePageId
@@ -1297,7 +1321,10 @@ export default function App() {
       suffix: numCols[0]?.isPercentage ? '%' : '',
     };
 
-    updateActivePageWidgets((prev) => [...prev, newWidget]);
+    updateActivePageWidgets((prev) => [
+      ...prev,
+      placeNewWidget(prev, newWidget, DEFAULT_CANVAS_WIDTH),
+    ]);
     setSelectedWidgetId(newWidget.id);
     setWorkspaceView('report');
   };
@@ -1336,7 +1363,10 @@ export default function App() {
         prefix: measure.format === 'currency' ? '$' : '',
         suffix: measure.format === 'percentage' ? '%' : '',
       };
-      updateActivePageWidgets((prev) => [...prev, newKpi]);
+      updateActivePageWidgets((prev) => [
+        ...prev,
+        placeNewWidget(prev, newKpi, DEFAULT_CANVAS_WIDTH),
+      ]);
       setSelectedWidgetId(newKpi.id);
       setWorkspaceView('report');
       return;
@@ -1404,7 +1434,10 @@ export default function App() {
             suffix: numCol?.isPercentage ? '%' : '',
           };
 
-    updateActivePageWidgets((prev) => [...prev, newWidget]);
+    updateActivePageWidgets((prev) => [
+      ...prev,
+      placeNewWidget(prev, newWidget, DEFAULT_CANVAS_WIDTH),
+    ]);
     setSelectedWidgetId(newWidget.id);
     setWorkspaceView('report');
   };
@@ -1416,7 +1449,10 @@ export default function App() {
       if (exists) {
         return prev.map((w) => (w.id === savedWidget.id ? savedWidget : w));
       }
-      return [...prev, savedWidget];
+      const positioned = hasExplicitGeometry(savedWidget)
+        ? { ...savedWidget, zIndex: savedWidget.zIndex ?? getNextZIndex(prev) }
+        : placeNewWidget(prev, savedWidget, DEFAULT_CANVAS_WIDTH);
+      return [...prev, positioned];
     });
     setSelectedWidgetId(savedWidget.id);
     setWorkspaceView('report');
@@ -1434,31 +1470,17 @@ export default function App() {
   };
 
   const handleDuplicateWidget = (widgetToDup: WidgetConfig) => {
-    const dup: WidgetConfig = {
+    const dupId = `widget_${Date.now()}`;
+    const dupBase: WidgetConfig = {
       ...widgetToDup,
-      id: `widget_${Date.now()}`,
+      id: dupId,
       title: `${widgetToDup.title} (Copy)`,
     };
-    updateActivePageWidgets((prev) => {
-      const idx = prev.findIndex((w) => w.id === widgetToDup.id);
-      const next = [...prev];
-      next.splice(idx + 1, 0, dup);
-      return next;
-    });
-    setSelectedWidgetId(dup.id);
-  };
-
-  const handleMoveWidget = (widgetId: string, direction: 'prev' | 'next') => {
-    updateActivePageWidgets((prev) => {
-      const idx = prev.findIndex((w) => w.id === widgetId);
-      if (idx === -1) return prev;
-      const targetIdx = direction === 'prev' ? idx - 1 : idx + 1;
-      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
-      const next = [...prev];
-      const [item] = next.splice(idx, 1);
-      next.splice(targetIdx, 0, item);
-      return next;
-    });
+    updateActivePageWidgets((prev) => [
+      ...prev,
+      placeDuplicatedWidget(prev, widgetToDup, dupBase, DEFAULT_CANVAS_WIDTH),
+    ]);
+    setSelectedWidgetId(dupId);
   };
 
   const handleQuickChartTypeChange = (widgetId: string, newType: ChartType) => {
@@ -1480,43 +1502,58 @@ export default function App() {
     );
   };
 
-  const handleToggleWidgetWidth = (widgetId: string) => {
-    updateActivePageWidgets((prev) =>
-      prev.map((w) => {
-        if (w.id !== widgetId) return w;
-        const nextSpan: 4 | 6 | 8 | 12 =
-          w.colSpan === 4 ? 6 : w.colSpan === 6 ? 12 : w.colSpan === 8 ? 12 : 4;
-        return { ...w, colSpan: nextSpan };
-      })
-    );
-  };
-
-  // Direct On-Canvas Editing: inline title rename, edge-drag resize, and card drag-to-reorder
+  // Direct On-Canvas Editing: inline title rename, freeform move/resize, layering, and auto-tidy
   const handleRenameWidgetTitle = (widgetId: string, newTitle: string) => {
     updateActivePageWidgets((prev) =>
       prev.map((w) => (w.id === widgetId ? { ...w, title: newTitle } : w))
     );
   };
 
-  const handleResizeWidgetWidth = (
+  const handleUpdateWidgetGeometry = (
     widgetId: string,
-    newSpan: 4 | 6 | 8 | 12
+    patch: Partial<WidgetRect> & { lockAspectRatio?: boolean }
   ) => {
-    updateActivePageWidgets((prev) =>
-      prev.map((w) => (w.id === widgetId ? { ...w, colSpan: newSpan } : w))
-    );
+    updateActivePageWidgets((prev) => {
+      const normalized = normalizeWidgetsLayout(prev, DEFAULT_CANVAS_WIDTH);
+      const nextZ = getNextZIndex(normalized);
+      return normalized.map((w) => {
+        if (w.id !== widgetId) return w;
+        const nextWidth = patch.width ?? w.width;
+        return {
+          ...w,
+          ...patch,
+          colSpan:
+            typeof nextWidth === 'number'
+              ? colSpanFromWidth(nextWidth, DEFAULT_CANVAS_WIDTH)
+              : w.colSpan,
+          zIndex:
+            patch.x !== undefined ||
+            patch.y !== undefined ||
+            patch.width !== undefined ||
+            patch.height !== undefined
+              ? nextZ
+              : w.zIndex,
+        };
+      });
+    });
   };
 
-  const handleReorderWidgets = (sourceId: string, targetId: string) => {
-    if (sourceId === targetId) return;
+  const handleAutoTidyLayout = (canvasWidth: number) => {
+    updateActivePageWidgets((prev) => tidyWidgetsLayout(prev, canvasWidth));
+    showToast('Auto-arranged visuals cleanly (Ctrl+Z to undo).');
+  };
+
+  const handleBringWidgetToFront = (widgetId: string) => {
     updateActivePageWidgets((prev) => {
-      const fromIdx = prev.findIndex((w) => w.id === sourceId);
-      const toIdx = prev.findIndex((w) => w.id === targetId);
-      if (fromIdx === -1 || toIdx === -1) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved);
-      return next;
+      const nextZ = getNextZIndex(prev);
+      return prev.map((w) => (w.id === widgetId ? { ...w, zIndex: nextZ } : w));
+    });
+  };
+
+  const handleSendWidgetToBack = (widgetId: string) => {
+    updateActivePageWidgets((prev) => {
+      const minZ = getMinZIndex(prev);
+      return prev.map((w) => (w.id === widgetId ? { ...w, zIndex: minZ } : w));
     });
   };
 
@@ -1922,14 +1959,14 @@ export default function App() {
                         setIsWidgetEditorOpen(true);
                       }}
                       onRenameWidgetTitle={handleRenameWidgetTitle}
-                      onResizeWidgetWidth={handleResizeWidgetWidth}
-                      onReorderWidgets={handleReorderWidgets}
+                      onUpdateWidgetGeometry={handleUpdateWidgetGeometry}
+                      onAutoTidyLayout={handleAutoTidyLayout}
+                      onBringToFront={handleBringWidgetToFront}
+                      onSendToBack={handleSendWidgetToBack}
                       onDeleteWidget={handleDeleteWidget}
                       onDuplicateWidget={handleDuplicateWidget}
-                      onMoveWidget={handleMoveWidget}
                       onQuickChartTypeChange={handleQuickChartTypeChange}
                       onDateGranularityChange={handleDateGranularityChange}
-                      onToggleWidth={handleToggleWidgetWidth}
                       onFilterSelect={handleInteractiveFilterSelect}
                       onApplyTemplate={handleApplyTemplate}
                       onAddWidget={() => {

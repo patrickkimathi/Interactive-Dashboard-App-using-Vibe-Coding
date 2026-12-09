@@ -830,24 +830,51 @@ function buildReportLayout(
     let curCol = 0; // 0..12
     let curY = PADDING;
     let rowMaxHeight = 0;
+    let maxBottom = 0;
 
     page.widgets.forEach((widget, wIdx) => {
-      const span = Math.min(12, Math.max(3, widget.colSpan || 6));
-      if (curCol + span > 12) {
-        curY += rowMaxHeight + GAP;
-        curCol = 0;
-        rowMaxHeight = 0;
+      const hasCustomGeom =
+        typeof widget.x === 'number' &&
+        typeof widget.y === 'number' &&
+        typeof widget.width === 'number' &&
+        widget.width > 0 &&
+        typeof widget.height === 'number' &&
+        widget.height > 0;
+
+      let x: number;
+      let y: number;
+      let width: number;
+      let height: number;
+
+      if (hasCustomGeom) {
+        x = Math.round(PADDING + (widget.x as number));
+        y = Math.round(PADDING + (widget.y as number));
+        width = Math.round(widget.width as number);
+        height = Math.round(widget.height as number);
+      } else {
+        const span = Math.min(12, Math.max(3, widget.colSpan || 6));
+        if (curCol + span > 12) {
+          curY += rowMaxHeight + GAP;
+          curCol = 0;
+          rowMaxHeight = 0;
+        }
+
+        const colUnit = (USABLE_WIDTH - GAP * 11) / 12;
+        x = Math.round(PADDING + curCol * (colUnit + GAP));
+        y = curY;
+        width = Math.round(span * colUnit + (span - 1) * GAP);
+        height =
+          widget.chartType === 'kpi'
+            ? 124
+            : widget.chartType === 'table'
+            ? 280
+            : 268;
+
+        curCol += span;
+        rowMaxHeight = Math.max(rowMaxHeight, height);
       }
 
-      const colUnit = (USABLE_WIDTH - GAP * 11) / 12;
-      const x = Math.round(PADDING + curCol * (colUnit + GAP));
-      const width = Math.round(span * colUnit + (span - 1) * GAP);
-      const height =
-        widget.chartType === 'kpi'
-          ? 124
-          : widget.chartType === 'table'
-          ? 280
-          : 268;
+      maxBottom = Math.max(maxBottom, y + height);
 
       visualContainers.push(
         buildPowerBIVisualContainer({
@@ -857,18 +884,15 @@ function buildReportLayout(
           orderedCols,
           measures,
           x,
-          y: curY,
+          y,
           width,
           height,
-          zIndex: wIdx,
+          zIndex: typeof widget.zIndex === 'number' ? widget.zIndex : wIdx,
         })
       );
-
-      curCol += span;
-      rowMaxHeight = Math.max(rowMaxHeight, height);
     });
 
-    const requiredHeight = Math.max(720, curY + rowMaxHeight + PADDING);
+    const requiredHeight = Math.max(720, Math.max(curY + rowMaxHeight, maxBottom) + PADDING);
 
     return {
       id: pageIdx,
@@ -1351,7 +1375,11 @@ export async function parsePowerBITemplateFile(
                 ? rawTitleExpr.replace(/^'|'$/g, '').replace(/''/g, "'")
                 : `Visual ${vcIdx + 1}`;
 
+            const wX = Number(vc.x);
+            const wY = Number(vc.y);
             const wWidth = Number(vc.width) || 600;
+            const wHeight = Number(vc.height) || (chartType === 'kpi' ? 128 : 300);
+            const wZ = Number(vc.z);
             const colSpan: 4 | 6 | 8 | 12 =
               wWidth >= 1000 ? 12 : wWidth >= 760 ? 8 : wWidth >= 480 ? 6 : 4;
 
@@ -1360,6 +1388,11 @@ export async function parsePowerBITemplateFile(
               title,
               chartType,
               colSpan,
+              x: Number.isFinite(wX) ? Math.max(0, Math.round(wX - 16)) : undefined,
+              y: Number.isFinite(wY) ? Math.max(0, Math.round(wY - 16)) : undefined,
+              width: Math.max(168, Math.round(wWidth)),
+              height: Math.max(104, Math.round(wHeight)),
+              zIndex: Number.isFinite(wZ) ? Math.round(wZ / 1000) : vcIdx + 1,
               dimension: dimKey,
               secondaryDimension: secDimKey,
               metric: metricKey,

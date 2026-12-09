@@ -30,7 +30,7 @@ export const ScatterChartWidget: React.FC<ScatterChartWidgetProps> = ({
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
+      <div className="flex h-full min-h-[100px] items-center justify-center text-xs text-[#605E5C]">
         No data points available for current filters
       </div>
     );
@@ -62,7 +62,7 @@ export const ScatterChartWidget: React.FC<ScatterChartWidgetProps> = ({
   }));
 
   return (
-    <div className="w-full h-64">
+    <div className="w-full h-full min-h-0">
       <ResponsiveContainer width="100%" height="100%">
         <ScatterChart margin={{ top: 12, right: 20, bottom: 22, left: 10 }}>
           {config.showGrid !== false && (

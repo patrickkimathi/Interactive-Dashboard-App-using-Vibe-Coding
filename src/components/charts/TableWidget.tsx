@@ -1,28 +1,41 @@
 import React, { useState } from 'react';
-import { AggregatedDataPoint, WidgetConfig } from '../../types/dashboard';
+import { AggregatedDataPoint, WidgetConfig, ColumnMeta, Measure } from '../../types/dashboard';
 import { formatMetric, getPaletteColors } from '../../utils/dataEngine';
+import { findMeasureByKey } from '../../utils/measureEngine';
 import { ChevronUp, ChevronDown } from 'lucide-react';
 
 interface TableWidgetProps {
   data: AggregatedDataPoint[];
   config: WidgetConfig;
+  columns?: ColumnMeta[];
+  measures?: Measure[];
   onFilterSelect?: (value: string) => void;
 }
 
 export const TableWidget: React.FC<TableWidgetProps> = ({
   data,
   config,
+  columns = [],
+  measures = [],
   onFilterSelect,
 }) => {
   const [sortField, setSortField] = useState<'label' | 'value' | 'count'>('value');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
+
+  const dimLabel = columns.find((c) => c.key === config.dimension)?.label || config.dimension;
+  const activeMeasure = findMeasureByKey(measures, config.metric);
+  const metricLabel = activeMeasure
+    ? activeMeasure.name
+    : config.metric === '__count__'
+    ? 'Count'
+    : columns.find((c) => c.key === config.metric)?.label || config.metric;
 
   const colors = getPaletteColors(config.colorPalette);
   const barColor = colors[0] || '#118DFF';
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
+      <div className="flex h-full min-h-[100px] items-center justify-center text-xs text-[#605E5C]">
         No records match the current filter criteria
       </div>
     );
@@ -49,16 +62,16 @@ export const TableWidget: React.FC<TableWidgetProps> = ({
   };
 
   return (
-    <div className="w-full overflow-x-auto">
+    <div className="w-full h-full min-h-0 overflow-auto">
       <table className="w-full text-left text-xs border-collapse">
-        <thead>
+        <thead className="sticky top-0 z-10">
           <tr className="border-b-2 border-[#118DFF]/60 text-[#3B3A39] font-semibold bg-[#FAF9F8]">
             <th
               className="py-2 px-3 cursor-pointer hover:text-[#0078D4] transition-colors"
               onClick={() => toggleSort('label')}
             >
               <div className="flex items-center gap-1">
-                <span>{config.dimension}</span>
+                <span>{dimLabel}</span>
                 {sortField === 'label' &&
                   (sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
               </div>
@@ -78,9 +91,7 @@ export const TableWidget: React.FC<TableWidgetProps> = ({
               onClick={() => toggleSort('value')}
             >
               <div className="flex items-center justify-end gap-1">
-                <span>
-                  {config.aggregation.toUpperCase()} of {config.metric}
-                </span>
+                <span>{metricLabel}</span>
                 {sortField === 'value' &&
                   (sortAsc ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
               </div>

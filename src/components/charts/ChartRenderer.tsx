@@ -125,6 +125,8 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({
         <TableWidget
           data={aggregatedData}
           config={config}
+          columns={columns}
+          measures={measures}
           onFilterSelect={handleDimensionFilter}
         />
       );

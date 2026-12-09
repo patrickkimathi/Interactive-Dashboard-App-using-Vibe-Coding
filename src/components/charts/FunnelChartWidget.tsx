@@ -17,7 +17,7 @@ export const FunnelChartWidget: React.FC<FunnelChartWidgetProps> = ({
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
+      <div className="flex h-full min-h-[100px] items-center justify-center text-xs text-[#605E5C]">
         No data points available for current filters
       </div>
     );
@@ -27,7 +27,7 @@ export const FunnelChartWidget: React.FC<FunnelChartWidgetProps> = ({
   const maxValue = funnelSteps[0]?.value || 1;
 
   return (
-    <div className="w-full h-64 flex flex-col justify-center gap-2.5 px-1">
+    <div className="w-full h-full min-h-0 overflow-y-auto flex flex-col justify-center gap-2.5 px-1">
       {funnelSteps.map((step, idx) => {
         const widthPct = Math.max(12, Math.round((step.value / maxValue) * 100));
         const conversionPct =

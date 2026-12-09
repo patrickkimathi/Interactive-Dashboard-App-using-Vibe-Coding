@@ -134,6 +134,13 @@ export interface WidgetConfig {
   description?: string;
   chartType: ChartType;
   colSpan: 4 | 6 | 8 | 12;
+  /** Freeform canvas geometry in pixels */
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  zIndex?: number;
+  lockAspectRatio?: boolean;
   dimension: string;
   secondaryDimension?: string;
   metric: string;

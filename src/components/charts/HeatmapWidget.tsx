@@ -34,7 +34,7 @@ export const HeatmapWidget: React.FC<HeatmapWidgetProps> = ({
 
   if (!records || records.length === 0 || rows.length === 0 || cols.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
+      <div className="flex h-full min-h-[100px] items-center justify-center text-xs text-[#605E5C]">
         Requires at least 2 dimensions to render cross-tab matrix
       </div>
     );
@@ -45,7 +45,7 @@ export const HeatmapWidget: React.FC<HeatmapWidgetProps> = ({
   };
 
   return (
-    <div className="w-full h-64 overflow-x-auto flex flex-col justify-center">
+    <div className="w-full h-full min-h-0 overflow-auto flex flex-col">
       <div className="min-w-[400px]">
         <div
           className="grid gap-1 mb-1"

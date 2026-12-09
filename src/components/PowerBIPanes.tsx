@@ -12,6 +12,13 @@ import {
 import { formatMetric } from '../utils/dataEngine';
 import { findMeasureByKey, isMeasureKey } from '../utils/measureEngine';
 import {
+  DEFAULT_CANVAS_WIDTH,
+  WIDGET_SIZE_PRESETS,
+  colSpanFromWidth,
+  getDefaultWidgetSize,
+  getMinWidgetSize,
+} from '../utils/canvasLayout';
+import {
   ChevronRight,
   ChevronLeft,
   ChevronDown,
@@ -39,6 +46,9 @@ import {
   Check,
   Sparkles,
   RefreshCw,
+  Lock,
+  Unlock,
+  Scaling,
 } from 'lucide-react';
 
 interface PowerBIPanesProps {
@@ -847,60 +857,207 @@ export const PowerBIPanes: React.FC<PowerBIPanesProps> = ({
                     </select>
                   </div>
 
-                  {/* Aggregation & Width */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[10px] font-semibold text-[#605E5C] mb-1">
-                        Summarize
-                      </label>
-                      {isMeasureKey(selectedWidget.metric) ? (
-                        <div
-                          title="Aggregation is defined inside the DAX Measure formula"
-                          className="w-full bg-[#EFF6FF] border border-[#BFDBFE] rounded-xs px-1.5 py-1 text-[11px] text-[#1D4ED8] font-medium truncate"
-                        >
-                          DAX Formula
-                        </div>
-                      ) : (
-                        <select
-                          value={selectedWidget.aggregation}
-                          onChange={(e) =>
-                            onUpdateWidget({
-                              ...selectedWidget,
-                              aggregation: e.target.value as AggregationType,
-                            })
-                          }
-                          className="w-full bg-[#FAF9F8] border border-[#D2D0CE] rounded-xs px-1.5 py-1 text-xs text-[#252423] focus:outline-hidden focus:border-[#0078D4]"
-                        >
-                          <option value="sum">Sum</option>
-                          <option value="avg">Average</option>
-                          <option value="count">Count</option>
-                          <option value="max">Maximum</option>
-                          <option value="min">Minimum</option>
-                          <option value="median">Median</option>
-                        </select>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-semibold text-[#605E5C] mb-1">
-                        Width
-                      </label>
+                  {/* Summarize */}
+                  <div>
+                    <label className="block text-[10px] font-semibold text-[#605E5C] mb-1">
+                      Summarize
+                    </label>
+                    {isMeasureKey(selectedWidget.metric) ? (
+                      <div
+                        title="Aggregation is defined inside the DAX Measure formula"
+                        className="w-full bg-[#EFF6FF] border border-[#BFDBFE] rounded-xs px-2 py-1 text-[11px] text-[#1D4ED8] font-medium truncate"
+                      >
+                        Defined by DAX Formula
+                      </div>
+                    ) : (
                       <select
-                        value={selectedWidget.colSpan}
+                        value={selectedWidget.aggregation}
                         onChange={(e) =>
                           onUpdateWidget({
                             ...selectedWidget,
-                            colSpan: Number(e.target.value) as 4 | 6 | 8 | 12,
+                            aggregation: e.target.value as AggregationType,
                           })
                         }
-                        className="w-full bg-[#FAF9F8] border border-[#D2D0CE] rounded-xs px-1.5 py-1 text-xs text-[#252423] focus:outline-hidden focus:border-[#0078D4]"
+                        className="w-full bg-[#FAF9F8] border border-[#D2D0CE] rounded-xs px-2 py-1 text-xs text-[#252423] focus:outline-hidden focus:border-[#0078D4]"
                       >
-                        <option value={4}>1/3 (4)</option>
-                        <option value={6}>1/2 (6)</option>
-                        <option value={8}>2/3 (8)</option>
-                        <option value={12}>Full (12)</option>
+                        <option value="sum">Sum</option>
+                        <option value="avg">Average</option>
+                        <option value="count">Count</option>
+                        <option value="max">Maximum</option>
+                        <option value="min">Minimum</option>
+                        <option value="median">Median</option>
                       </select>
-                    </div>
+                    )}
                   </div>
+
+                  {/* Size & Position (px) */}
+                  {(() => {
+                    const defSize = getDefaultWidgetSize(
+                      selectedWidget.chartType,
+                      selectedWidget.colSpan,
+                      DEFAULT_CANVAS_WIDTH
+                    );
+                    const { minWidth, minHeight } = getMinWidgetSize(selectedWidget.chartType);
+                    const curW = Math.round(selectedWidget.width ?? defSize.width);
+                    const curH = Math.round(selectedWidget.height ?? defSize.height);
+                    const curX = Math.round(selectedWidget.x ?? 0);
+                    const curY = Math.round(selectedWidget.y ?? 0);
+
+                    const applyNumericSize = (
+                      field: 'width' | 'height' | 'x' | 'y',
+                      rawVal: string
+                    ) => {
+                      const num = Math.round(Number(rawVal));
+                      if (!Number.isFinite(num)) return;
+                      if (field === 'width') {
+                        const nextW = Math.max(minWidth, Math.min(2400, num));
+                        const nextH =
+                          selectedWidget.lockAspectRatio && curW > 0 && curH > 0
+                            ? Math.max(minHeight, Math.round(nextW / (curW / curH)))
+                            : curH;
+                        onUpdateWidget({
+                          ...selectedWidget,
+                          width: nextW,
+                          height: nextH,
+                          colSpan: colSpanFromWidth(nextW, DEFAULT_CANVAS_WIDTH),
+                        });
+                      } else if (field === 'height') {
+                        const nextH = Math.max(minHeight, Math.min(1800, num));
+                        const nextW =
+                          selectedWidget.lockAspectRatio && curW > 0 && curH > 0
+                            ? Math.max(minWidth, Math.round(nextH * (curW / curH)))
+                            : curW;
+                        onUpdateWidget({
+                          ...selectedWidget,
+                          width: nextW,
+                          height: nextH,
+                          colSpan: colSpanFromWidth(nextW, DEFAULT_CANVAS_WIDTH),
+                        });
+                      } else if (field === 'x') {
+                        onUpdateWidget({ ...selectedWidget, x: Math.max(0, num) });
+                      } else if (field === 'y') {
+                        onUpdateWidget({ ...selectedWidget, y: Math.max(0, num) });
+                      }
+                    };
+
+                    return (
+                      <div className="pt-2.5 border-t border-[#EDEBE9] space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-semibold text-[#252423] flex items-center gap-1">
+                            <Scaling className="w-3 h-3 text-[#E05E10]" />
+                            Size &amp; Position (px)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateWidget({
+                                ...selectedWidget,
+                                lockAspectRatio: !selectedWidget.lockAspectRatio,
+                              })
+                            }
+                            title={
+                              selectedWidget.lockAspectRatio
+                                ? 'Aspect ratio locked'
+                                : 'Lock aspect ratio'
+                            }
+                            className={`p-1 rounded-xs transition-colors ${
+                              selectedWidget.lockAspectRatio
+                                ? 'bg-[#FFF3EB] text-[#E05E10]'
+                                : 'text-[#605E5C] hover:bg-[#F3F2F1]'
+                            }`}
+                          >
+                            {selectedWidget.lockAspectRatio ? (
+                              <Lock className="w-3 h-3" />
+                            ) : (
+                              <Unlock className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="block">
+                            <span className="block text-[10px] text-[#605E5C] mb-0.5">
+                              Width
+                            </span>
+                            <input
+                              type="number"
+                              min={minWidth}
+                              max={2400}
+                              step={8}
+                              value={curW}
+                              onChange={(e) => applyNumericSize('width', e.target.value)}
+                              className="w-full bg-[#FAF9F8] focus:bg-white border border-[#D2D0CE] rounded-xs px-1.5 py-1 text-xs font-mono tabular-nums text-[#252423] focus:outline-hidden focus:border-[#E05E10]"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="block text-[10px] text-[#605E5C] mb-0.5">
+                              Height
+                            </span>
+                            <input
+                              type="number"
+                              min={minHeight}
+                              max={1800}
+                              step={8}
+                              value={curH}
+                              onChange={(e) => applyNumericSize('height', e.target.value)}
+                              className="w-full bg-[#FAF9F8] focus:bg-white border border-[#D2D0CE] rounded-xs px-1.5 py-1 text-xs font-mono tabular-nums text-[#252423] focus:outline-hidden focus:border-[#E05E10]"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="block text-[10px] text-[#605E5C] mb-0.5">
+                              X (Left)
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={8}
+                              value={curX}
+                              onChange={(e) => applyNumericSize('x', e.target.value)}
+                              className="w-full bg-[#FAF9F8] focus:bg-white border border-[#D2D0CE] rounded-xs px-1.5 py-1 text-xs font-mono tabular-nums text-[#252423] focus:outline-hidden focus:border-[#E05E10]"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="block text-[10px] text-[#605E5C] mb-0.5">
+                              Y (Top)
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={8}
+                              value={curY}
+                              onChange={(e) => applyNumericSize('y', e.target.value)}
+                              className="w-full bg-[#FAF9F8] focus:bg-white border border-[#D2D0CE] rounded-xs px-1.5 py-1 text-xs font-mono tabular-nums text-[#252423] focus:outline-hidden focus:border-[#E05E10]"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-5 gap-1">
+                          {WIDGET_SIZE_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              title={preset.description}
+                              onClick={() => {
+                                const sz = preset.getSize(
+                                  DEFAULT_CANVAS_WIDTH,
+                                  selectedWidget.chartType
+                                );
+                                onUpdateWidget({
+                                  ...selectedWidget,
+                                  width: sz.width,
+                                  height: sz.height,
+                                  colSpan: colSpanFromWidth(sz.width, DEFAULT_CANVAS_WIDTH),
+                                });
+                              }}
+                              className="py-1 text-[10px] font-medium bg-[#FAF9F8] hover:bg-[#FFF3EB] hover:text-[#E05E10] hover:border-[#E05E10] border border-[#E1DFDD] rounded-xs text-[#3B3A39] transition-colors"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Palette */}
                   <div>

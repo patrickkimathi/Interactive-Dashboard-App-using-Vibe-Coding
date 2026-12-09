@@ -9,7 +9,14 @@ import {
   Measure,
 } from '../types/dashboard';
 import { findMeasureByKey, isMeasureKey } from '../utils/measureEngine';
-import { X, Check } from 'lucide-react';
+import {
+  DEFAULT_CANVAS_WIDTH,
+  WIDGET_SIZE_PRESETS,
+  colSpanFromWidth,
+  getDefaultWidgetSize,
+  getMinWidgetSize,
+} from '../utils/canvasLayout';
+import { X, Check, Lock, Unlock, Scaling } from 'lucide-react';
 
 interface WidgetEditorModalProps {
   isOpen: boolean;
@@ -54,8 +61,11 @@ export const WidgetEditorModal: React.FC<WidgetEditorModalProps> = ({
   useEffect(() => {
     const numCols = columns.filter((c) => c.type === 'number');
     if (widget) {
+      const def = getDefaultWidgetSize(widget.chartType, widget.colSpan, DEFAULT_CANVAS_WIDTH);
       setFormData({
         ...widget,
+        width: widget.width ?? def.width,
+        height: widget.height ?? def.height,
         dateGranularity: widget.dateGranularity || 'raw',
         secondaryDimension: widget.secondaryDimension || '',
         xMetric: widget.xMetric || (widget.chartType === 'scatter' ? numCols[0]?.key || '' : ''),
@@ -69,12 +79,15 @@ export const WidgetEditorModal: React.FC<WidgetEditorModalProps> = ({
         columns[0]?.key ||
         '';
       const defaultCol = columns.find((c) => c.key === defaultNum);
+      const def = getDefaultWidgetSize('bar', 6, DEFAULT_CANVAS_WIDTH);
       setFormData({
         id: `widget_${Date.now()}`,
         title: 'New Visual',
         description: '',
         chartType: 'bar',
         colSpan: 6,
+        width: def.width,
+        height: def.height,
         dimension: defaultCat,
         secondaryDimension: '',
         metric: defaultNum,
@@ -152,8 +165,17 @@ export const WidgetEditorModal: React.FC<WidgetEditorModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const { minWidth, minHeight } = getMinWidgetSize(formData.chartType);
+    const def = getDefaultWidgetSize(formData.chartType, formData.colSpan, DEFAULT_CANVAS_WIDTH);
+    const finalW = Math.max(minWidth, Math.round(formData.width ?? def.width));
+    const finalH = Math.max(minHeight, Math.round(formData.height ?? def.height));
     onSave({
       ...formData,
+      width: finalW,
+      height: finalH,
+      x: formData.x !== undefined ? Math.max(0, Math.round(formData.x)) : undefined,
+      y: formData.y !== undefined ? Math.max(0, Math.round(formData.y)) : undefined,
+      colSpan: colSpanFromWidth(finalW, DEFAULT_CANVAS_WIDTH),
       secondaryDimension: formData.secondaryDimension || undefined,
       xMetric: formData.chartType === 'scatter' ? formData.xMetric || undefined : undefined,
       zMetric: formData.chartType === 'scatter' ? formData.zMetric || undefined : undefined,
@@ -481,29 +503,175 @@ export const WidgetEditorModal: React.FC<WidgetEditorModalProps> = ({
             </div>
           </div>
 
-          {/* Sizing, Prefix & Suffix */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div>
-              <label className="block text-[11px] font-semibold text-[#3B3A39] mb-1">
-                Grid Width
-              </label>
-              <select
-                value={formData.colSpan}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    colSpan: Number(e.target.value) as 4 | 6 | 8 | 12,
-                  })
-                }
-                className="w-full bg-white border border-[#D2D0CE] rounded-sm px-2.5 py-1.5 text-xs text-[#252423] focus:outline-hidden focus:border-[#0078D4]"
-              >
-                <option value={4}>1/3 Width (4 Cols)</option>
-                <option value={6}>1/2 Width (6 Cols)</option>
-                <option value={8}>2/3 Width (8 Cols)</option>
-                <option value={12}>Full Width (12 Cols)</option>
-              </select>
-            </div>
+          {/* Custom Dimensions & Position (px) */}
+          {(() => {
+            const { minWidth, minHeight } = getMinWidgetSize(formData.chartType);
+            const def = getDefaultWidgetSize(
+              formData.chartType,
+              formData.colSpan,
+              DEFAULT_CANVAS_WIDTH
+            );
+            const curW = Math.round(formData.width ?? def.width);
+            const curH = Math.round(formData.height ?? def.height);
 
+            return (
+              <div className="p-3 bg-[#FAF9F8] border border-[#E1DFDD] rounded-sm space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-[#252423] flex items-center gap-1.5">
+                    <Scaling className="w-3.5 h-3.5 text-[#E05E10]" />
+                    Visual Dimensions &amp; Position (px)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
+                      {WIDGET_SIZE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          title={preset.description}
+                          onClick={() => {
+                            const sz = preset.getSize(
+                              DEFAULT_CANVAS_WIDTH,
+                              formData.chartType
+                            );
+                            setFormData({
+                              ...formData,
+                              width: sz.width,
+                              height: sz.height,
+                              colSpan: colSpanFromWidth(sz.width, DEFAULT_CANVAS_WIDTH),
+                            });
+                          }}
+                          className="px-2 py-0.5 text-[10px] font-medium bg-white hover:bg-[#FFF3EB] hover:text-[#E05E10] hover:border-[#E05E10] border border-[#D2D0CE] rounded-xs text-[#3B3A39] transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          lockAspectRatio: !formData.lockAspectRatio,
+                        })
+                      }
+                      title={
+                        formData.lockAspectRatio
+                          ? 'Aspect ratio locked'
+                          : 'Lock aspect ratio'
+                      }
+                      className={`p-1 rounded-xs border transition-colors ${
+                        formData.lockAspectRatio
+                          ? 'bg-[#FFF3EB] border-[#E05E10] text-[#E05E10]'
+                          : 'bg-white border-[#D2D0CE] text-[#605E5C] hover:text-[#252423]'
+                      }`}
+                    >
+                      {formData.lockAspectRatio ? (
+                        <Lock className="w-3 h-3" />
+                      ) : (
+                        <Unlock className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-[#605E5C] mb-1">
+                      Width (px)
+                    </label>
+                    <input
+                      type="number"
+                      min={minWidth}
+                      max={2400}
+                      step={8}
+                      value={curW}
+                      onChange={(e) => {
+                        const nextW = Math.max(minWidth, Number(e.target.value) || minWidth);
+                        const nextH =
+                          formData.lockAspectRatio && curW > 0 && curH > 0
+                            ? Math.max(minHeight, Math.round(nextW / (curW / curH)))
+                            : curH;
+                        setFormData({
+                          ...formData,
+                          width: nextW,
+                          height: nextH,
+                          colSpan: colSpanFromWidth(nextW, DEFAULT_CANVAS_WIDTH),
+                        });
+                      }}
+                      className="w-full bg-white border border-[#D2D0CE] rounded-sm px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#252423] focus:outline-hidden focus:border-[#E05E10]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-[#605E5C] mb-1">
+                      Height (px)
+                    </label>
+                    <input
+                      type="number"
+                      min={minHeight}
+                      max={1800}
+                      step={8}
+                      value={curH}
+                      onChange={(e) => {
+                        const nextH = Math.max(minHeight, Number(e.target.value) || minHeight);
+                        const nextW =
+                          formData.lockAspectRatio && curW > 0 && curH > 0
+                            ? Math.max(minWidth, Math.round(nextH * (curW / curH)))
+                            : curW;
+                        setFormData({
+                          ...formData,
+                          width: nextW,
+                          height: nextH,
+                          colSpan: colSpanFromWidth(nextW, DEFAULT_CANVAS_WIDTH),
+                        });
+                      }}
+                      className="w-full bg-white border border-[#D2D0CE] rounded-sm px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#252423] focus:outline-hidden focus:border-[#E05E10]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-[#605E5C] mb-1">
+                      X Position (px)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={8}
+                      value={formData.x ?? ''}
+                      placeholder="Auto"
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          x: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      className="w-full bg-white border border-[#D2D0CE] rounded-sm px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#252423] placeholder-[#8A8886] focus:outline-hidden focus:border-[#E05E10]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-[#605E5C] mb-1">
+                      Y Position (px)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={8}
+                      value={formData.y ?? ''}
+                      placeholder="Auto"
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          y: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      className="w-full bg-white border border-[#D2D0CE] rounded-sm px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#252423] placeholder-[#8A8886] focus:outline-hidden focus:border-[#E05E10]"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Prefix & Suffix */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-[11px] font-semibold text-[#3B3A39] mb-1">
                 Value Prefix

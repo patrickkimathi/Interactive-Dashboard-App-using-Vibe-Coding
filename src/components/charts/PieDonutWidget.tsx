@@ -21,7 +21,7 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
 
   if (!data || data.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-xs text-[#605E5C]">
+      <div className="flex h-full min-h-[100px] items-center justify-center text-xs text-[#605E5C]">
         No data points available for current filters
       </div>
     );
@@ -30,8 +30,8 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
   const total = data.reduce((sum, item) => sum + item.value, 0);
 
   return (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-4 h-64">
-      <div className="relative w-full sm:w-1/2 h-56 flex items-center justify-center">
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 w-full h-full min-h-0">
+      <div className="relative w-full sm:w-1/2 h-full min-h-[120px] flex items-center justify-center">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Tooltip
@@ -46,8 +46,8 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
               data={data}
               cx="50%"
               cy="50%"
-              innerRadius={isDonut ? 52 : 0}
-              outerRadius={76}
+              innerRadius={isDonut ? '54%' : 0}
+              outerRadius="82%"
               paddingAngle={isDonut ? 2 : 1}
               dataKey="value"
               cursor="pointer"
@@ -82,7 +82,7 @@ export const PieDonutWidget: React.FC<PieDonutWidgetProps> = ({
         )}
       </div>
 
-      <div className="w-full sm:w-1/2 max-h-56 overflow-y-auto space-y-1 pr-1">
+      <div className="w-full sm:w-1/2 max-h-full overflow-y-auto space-y-1 pr-1">
         {data.map((item, idx) => {
           const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : '0';
           const isHovered = activeIndex === idx;
